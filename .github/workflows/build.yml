@@ -37,6 +37,14 @@ jobs:
 
       - run: npm ci
 
+      # a pasta padrão usa o nome curto (RUNNER~1), e os testes comparam caminhos completos
+      - name: Pasta temporária com o nome completo
+        if: matrix.platform == 'windows-latest'
+        shell: bash
+        run: |
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+
       # antes do app: os arquivos gerados aqui vão embutidos no .exe
       - name: Extensão do menu do Windows 11
         if: matrix.platform == 'windows-latest'
