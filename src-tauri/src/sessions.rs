@@ -20,6 +20,8 @@ use sysinfo::{Pid, Process, ProcessRefreshKind, ProcessesToUpdate, System, Updat
 
 mod transcript;
 
+/// Um Codex aberto há menos que isto pode estar só carregando os servidores MCP.
+const CODEX_STARTUP_MS: i64 = 60_000;
 /// Limite ao subir a árvore de processos (pid reaproveitado pode formar ciclo).
 const MAX_ANCESTORS: usize = 32;
 /// Folga entre o processo do Claude nascer e o arquivo de sessão registrar o início.
@@ -344,14 +346,31 @@ fn line_texts(screen: &TerminalScreen) -> Vec<String> {
     screen.lines.iter().map(|runs| runs.iter().map(|(text, _, _)| text.as_str()).collect()).collect()
 }
 
+/// Se cada Codex estava no meio de uma tarefa na última leitura.
+type BusyCodex = HashMap<u32, bool>;
+
+fn was_busy(session: &TerminalSession, known: &BusyCodex, now: i64) -> bool {
+    // visto pela primeira vez: só um recém-aberto pode estar com o girador sem ter uma tarefa
+    let old = || session.started_at.is_some_and(|at| now - at > CODEX_STARTUP_MS);
+    known.get(&session.pid).copied().unwrap_or_else(old)
+}
+
+fn busy_codex(sessions: &[TerminalSession], known: &BusyCodex) -> BusyCodex {
+    let busy = |s: &TerminalSession| match s.state {
+        TerminalState::Unknown => known.get(&s.pid).copied(),
+        state => Some(matches!(state, TerminalState::Working | TerminalState::Waiting)),
+    };
+    sessions.iter().filter(|s| s.provider == Provider::Codex).filter_map(|s| Some((s.pid, busy(s)?))).collect()
+}
+
 /// Sessão completada com o que foi lido do terminal dela.
-fn apply_screen(session: TerminalSession, snapshot: Option<ConsoleSnapshot>) -> TerminalSession {
+fn apply_screen(session: TerminalSession, snapshot: Option<ConsoleSnapshot>, was_busy: bool) -> TerminalSession {
     let (console_title, screen) = snapshot.map_or((None, None), |s| (s.title, s.screen));
     let lines = screen.as_ref().map(line_texts);
     let provider = session.provider;
     let state = match provider {
         Provider::Claude => lines.as_deref().map_or(session.state, |l| claude_state(session.state, l)),
-        Provider::Codex => codex_state(lines.as_deref()),
+        Provider::Codex => codex_state(console_title.as_deref(), lines.as_deref(), was_busy),
     };
     let activity = lines.as_deref().filter(|_| state == TerminalState::Working).and_then(|l| match provider {
         Provider::Claude => claude_activity(l),
@@ -443,6 +462,7 @@ fn join(
     found: Vec<TerminalSession>,
     snapshots: Vec<ConsoleSnapshot>,
     previous: &TerminalWindows,
+    was_busy: impl Fn(&TerminalSession) -> bool,
 ) -> (Vec<TerminalSession>, TerminalWindows) {
     let mut by_pid: HashMap<u32, ConsoleSnapshot> = snapshots.into_iter().map(|s| (s.pid, s)).collect();
     let windows = found
@@ -455,7 +475,8 @@ fn join(
         .collect();
     let sessions = found.into_iter().map(|s| {
         let read = by_pid.remove(&s.pid);
-        apply_screen(s, read)
+        let was_busy = was_busy(&s);
+        apply_screen(s, read, was_busy)
     });
     (sessions.collect(), windows)
 }
@@ -474,6 +495,7 @@ struct Reading {
     system: System,
     screens: ScreenReader<HelperProcess>,
     transcripts: transcript::Transcripts,
+    busy_codex: BusyCodex,
     /// a última rodada teve problema (para registrar só quando começa)
     failing: bool,
 }
@@ -490,7 +512,9 @@ impl Reading {
         self.failing = round.problem.is_some();
         let hosts: Vec<u32> = found.iter().filter_map(|s| s.host).collect();
         let statuses = hosted::statuses(&hosts);
-        let (sessions, windows) = join(found, round.snapshots, previous);
+        let now = chrono::Utc::now().timestamp_millis();
+        let (sessions, windows) = join(found, round.snapshots, previous, |s| was_busy(s, &self.busy_codex, now));
+        self.busy_codex = busy_codex(&sessions, &self.busy_codex);
         (self.with_answers(with_windows(sessions, &statuses)), windows)
     }
 

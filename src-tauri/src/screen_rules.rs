@@ -11,15 +11,21 @@ const INTERRUPT_HINT: &str = "esc to interrupt)";
 const CODEX_BULLETS: &[char] = &['•', '◦'];
 /// Rodapé dos pedidos de aprovação do Codex.
 const CODEX_CONFIRM: &str = "Press enter to confirm";
+/// Começo do título do Codex quando ele espera uma resposta (o `!` pisca, alternando com `.`).
+const CODEX_ACTION_TITLES: [&str; 2] = ["[ ! ] Action Required", "[ . ] Action Required"];
 /// Símbolos que abrem a linha de andamento do Claude.
 const CLAUDE_SPINNER: &[char] = &['✢', '✳', '✶', '✻', '✽', '·', '*'];
 
+/// Os indicadores giratórios do Codex são caracteres braille.
+fn is_spinner(c: char) -> bool {
+    ('\u{2800}'..='\u{28FF}').contains(&c)
+}
+
 /// Assunto da sessão do Codex a partir do título do console.
 pub fn codex_title(console_title: Option<&str>) -> Option<String> {
-    // os indicadores giratórios do Codex são caracteres braille
-    let title = console_title?
-        .trim_start_matches(|c: char| ('\u{2800}'..='\u{28FF}').contains(&c) || c.is_whitespace())
-        .trim_end();
+    let title = console_title?;
+    let title = CODEX_ACTION_TITLES.iter().find_map(|prefix| title.strip_prefix(prefix)).unwrap_or(title);
+    let title = title.trim_start_matches(|c: char| is_spinner(c) || c.is_whitespace() || c == '|').trim_end();
     let useful = !title.is_empty() && !title.to_ascii_lowercase().ends_with(".exe");
     useful.then(|| title.to_string())
 }
@@ -37,19 +43,28 @@ fn any_line(lines: &[String], test: impl Fn(&str) -> bool) -> bool {
 /// Linha de andamento do Codex: marcador ou girador no começo e o `(… esc to interrupt)`.
 fn is_codex_status(line: &str) -> bool {
     let line = line.trim_start();
-    line.starts_with(|c: char| CODEX_BULLETS.contains(&c) || ('\u{2800}'..='\u{28FF}').contains(&c))
+    line.starts_with(|c: char| CODEX_BULLETS.contains(&c) || is_spinner(c))
         && line.contains(INTERRUPT_HINT)
 }
 
-pub fn codex_state(lines: Option<&[String]>) -> TerminalState {
+/// O Codex esconde a linha de andamento enquanto escreve a resposta, com a tarefa ainda rodando; o
+/// girador do título continua. Ele também gira ao carregar os servidores MCP, sem tarefa nenhuma: por
+/// isso, sozinho, só mantém o que já estava trabalhando (`was_busy`).
+pub fn codex_state(title: Option<&str>, lines: Option<&[String]>, was_busy: bool) -> TerminalState {
     let Some(lines) = lines else { return TerminalState::Unknown };
     if any_line(lines, is_codex_status) {
         TerminalState::Working
-    } else if any_line(lines, |l| l.starts_with(CODEX_CONFIRM)) {
+    } else if any_line(lines, |l| l.starts_with(CODEX_CONFIRM)) || asks_in_title(title) {
         TerminalState::Waiting
+    } else if was_busy && title.is_some_and(|t| t.starts_with(is_spinner)) {
+        TerminalState::Working
     } else {
         TerminalState::Idle
     }
+}
+
+fn asks_in_title(title: Option<&str>) -> bool {
+    title.is_some_and(|t| CODEX_ACTION_TITLES.iter().any(|prefix| t.starts_with(prefix)))
 }
 
 pub fn claude_status_state(status: Option<&str>) -> TerminalState {
@@ -110,17 +125,17 @@ mod tests {
     #[test]
     fn codex_state_comes_from_the_bottom_of_the_screen() {
         let working = lines(&["• Working (12s • esc to interrupt)", "", "› "]);
-        assert_eq!(codex_state(Some(&working)), TerminalState::Working);
+        assert_eq!(codex_state(None, Some(&working), false), TerminalState::Working);
         let asking = lines(&["  Would you like to run the following command?", "  $ ls", "  Press enter to confirm"]);
-        assert_eq!(codex_state(Some(&asking)), TerminalState::Waiting);
-        assert_eq!(codex_state(Some(&lines(&["Press enter to confirm or esc to cancel"]))), TerminalState::Waiting);
-        assert_eq!(codex_state(Some(&lines(&["› ", "  100% context left"]))), TerminalState::Idle);
-        assert_eq!(codex_state(None), TerminalState::Unknown);
+        assert_eq!(codex_state(None, Some(&asking), false), TerminalState::Waiting);
+        assert_eq!(codex_state(None, Some(&lines(&["Press enter to confirm or esc to cancel"])), false), TerminalState::Waiting);
+        assert_eq!(codex_state(None, Some(&lines(&["› ", "  100% context left"])), false), TerminalState::Idle);
+        assert_eq!(codex_state(None, None, false), TerminalState::Unknown);
 
         // o texto antigo, acima das últimas 15 linhas não vazias, não conta
         let mut old = lines(&["• Working (1s • esc to interrupt)"]);
         old.extend((0..15).flat_map(|n| [format!("linha {n}"), String::new()]));
-        assert_eq!(codex_state(Some(&old)), TerminalState::Idle);
+        assert_eq!(codex_state(None, Some(&old), false), TerminalState::Idle);
     }
 
     #[test]
@@ -162,11 +177,11 @@ mod tests {
             "• Aperte esc to interrupt para parar",
         ] {
             let screen = lines(&[quoted, "› "]);
-            assert_eq!(codex_state(Some(&screen)), TerminalState::Idle, "{quoted}");
+            assert_eq!(codex_state(None, Some(&screen), false), TerminalState::Idle, "{quoted}");
             assert_eq!(codex_activity(&screen), None, "{quoted}");
         }
         for status in ["• Working (12s • esc to interrupt)", "  ◦ Preparando (0s • esc to interrupt) · 1 terminal", "⠹ Working (2s • esc to interrupt)"] {
-            assert_eq!(codex_state(Some(&lines(&[status]))), TerminalState::Working, "{status}");
+            assert_eq!(codex_state(None, Some(&lines(&[status])), false), TerminalState::Working, "{status}");
         }
     }
 
@@ -178,7 +193,7 @@ mod tests {
             "+  Press enter to confirm",
             "A frase Press enter to confirm aparece no rodapé",
         ] {
-            assert_eq!(codex_state(Some(&lines(&[quoted, "› "]))), TerminalState::Idle, "{quoted}");
+            assert_eq!(codex_state(None, Some(&lines(&[quoted, "› "])), false), TerminalState::Idle, "{quoted}");
         }
     }
 
@@ -206,5 +221,30 @@ mod tests {
         let mut screen = lines(&["✻ Forming… (2s)"]);
         screen.extend((0..15).map(|n| format!("linha {n}")));
         assert_eq!(claude_activity(&screen), None);
+    }
+
+    #[test]
+    fn codex_keeps_working_while_it_hides_the_progress_line_to_write() {
+        let line = lines(&["• Working (12s • esc to interrupt)", "› "]);
+        let writing = lines(&["• Aqui está a resposta, ainda sendo escrita", "› "]);
+        let state = |title, screen: &[String], was_busy| codex_state(Some(title), Some(screen), was_busy);
+        assert_eq!(state("⠹ api", &line, false), TerminalState::Working);
+        assert_eq!(state("⠼ api", &writing, true), TerminalState::Working, "não pisca parado");
+        assert_eq!(state("api", &writing, true), TerminalState::Idle, "sem girador, terminou");
+        assert_eq!(state("⠼ api", &writing, false), TerminalState::Idle, "carregando os servidores MCP");
+        assert_eq!(codex_state(Some("⠼ api"), None, true), TerminalState::Unknown);
+    }
+
+    #[test]
+    fn codex_asks_in_the_title() {
+        let screen = lines(&["  Qual opção?", "› "]);
+        for title in ["[ ! ] Action Required | api", "[ . ] Action Required | api"] {
+            assert_eq!(codex_state(Some(title), Some(&screen), true), TerminalState::Waiting, "{title}");
+            assert_eq!(codex_title(Some(title)).as_deref(), Some("api"), "o assunto não pisca junto");
+        }
+        // com uma pergunta pendente ele pode seguir trabalhando
+        let working = lines(&["• Working (12s • esc to interrupt)", "› "]);
+        assert_eq!(codex_state(Some("[ ! ] Action Required | api"), Some(&working), true), TerminalState::Working);
+        assert_eq!(codex_title(Some("[ ! ] Action Required")), None);
     }
 }

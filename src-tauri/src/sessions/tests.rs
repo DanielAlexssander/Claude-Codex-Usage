@@ -197,7 +197,7 @@ fn snapshot(title: &str, text: &[&str]) -> ConsoleSnapshot {
 #[test]
 fn screen_fills_codex_title_state_and_activity() {
     let read = snapshot("⠋ api", &["• Working (3s • esc to interrupt)"]);
-    let got = apply_screen(session(Provider::Codex, TerminalState::Unknown), Some(read.clone()));
+    let got = apply_screen(session(Provider::Codex, TerminalState::Unknown), Some(read.clone()), false);
     assert_eq!(got.title.as_deref(), Some("api"));
     assert_eq!(got.state, TerminalState::Working);
     assert_eq!(got.activity.as_deref(), Some("Working (3s • esc to interrupt)"));
@@ -205,20 +205,47 @@ fn screen_fills_codex_title_state_and_activity() {
 }
 
 #[test]
+fn codex_does_not_blink_between_two_readings_of_the_same_task() {
+    let read = |known: &BusyCodex, title: &str, text: &str| {
+        let found = vec![session(Provider::Codex, TerminalState::Unknown)];
+        let (sessions, _) = join(found, vec![snapshot(title, &[text])], &HashMap::new(), |s| was_busy(s, known, 2));
+        (sessions[0].state, busy_codex(&sessions, known))
+    };
+    let line = "• Working (3s • esc to interrupt)";
+    let (starting, known) = read(&HashMap::new(), "⠋ api", "carregando");
+    let (working, known) = read(&known, "⠋ api", line);
+    let (writing, known) = read(&known, "⠙ api", "• A resposta");
+    let (more, known) = read(&known, "⠹ api", "• A resposta continua");
+    let (ended, known) = read(&known, "api", "• A resposta completa");
+    use TerminalState::{Idle, Working};
+    assert_eq!([starting, working, writing, more, ended], [Idle, Working, Working, Working, Idle]);
+    assert_eq!(known, HashMap::from([(1, false)]));
+}
+
+#[test]
+fn codex_seen_for_the_first_time_in_the_middle_of_an_answer_is_working() {
+    let codex = session(Provider::Codex, TerminalState::Unknown);
+    assert!(!was_busy(&codex, &HashMap::new(), CODEX_STARTUP_MS), "recém-aberto");
+    assert!(was_busy(&codex, &HashMap::new(), CODEX_STARTUP_MS + 2));
+    // uma leitura que falhou não faz esquecer a tarefa
+    assert_eq!(busy_codex(&[codex], &HashMap::from([(1, true)])), HashMap::from([(1, true)]));
+}
+
+#[test]
 fn claude_activity_only_appears_while_working() {
     let read = snapshot("título do console", &["✻ Forming… (2s)"]);
-    let busy = apply_screen(session(Provider::Claude, TerminalState::Working), Some(read.clone()));
+    let busy = apply_screen(session(Provider::Claude, TerminalState::Working), Some(read.clone()), false);
     assert_eq!(busy.activity.as_deref(), Some("Forming… (2s)"));
     assert_eq!(busy.title, None, "o título do Claude vem do arquivo da sessão");
-    let idle = apply_screen(session(Provider::Claude, TerminalState::Idle), Some(read));
+    let idle = apply_screen(session(Provider::Claude, TerminalState::Idle), Some(read), false);
     assert_eq!((idle.state, idle.activity), (TerminalState::Idle, None));
 }
 
 #[test]
 fn unreadable_screen_keeps_claude_status_and_leaves_codex_unknown() {
-    let claude = apply_screen(session(Provider::Claude, TerminalState::Working), None);
+    let claude = apply_screen(session(Provider::Claude, TerminalState::Working), None, false);
     assert_eq!((claude.state, claude.screen), (TerminalState::Working, None));
-    let codex = apply_screen(session(Provider::Codex, TerminalState::Unknown), None);
+    let codex = apply_screen(session(Provider::Codex, TerminalState::Unknown), None, false);
     assert_eq!(codex.state, TerminalState::Unknown);
 }
 
@@ -277,7 +304,7 @@ fn joins_screens_by_pid_and_remembers_each_window() {
     let other = TerminalSession { pid: 2, ..session(Provider::Codex, TerminalState::Unknown) };
     let found = vec![session(Provider::Claude, TerminalState::Idle), other];
 
-    let (sessions, windows) = join(found, vec![snapshot("t", &["oi"])], &HashMap::new());
+    let (sessions, windows) = join(found, vec![snapshot("t", &["oi"])], &HashMap::new(), |_| false);
 
     assert_eq!(sessions.iter().map(|s| (s.pid, s.screen.is_some())).collect::<Vec<_>>(), [(1, true), (2, false)]);
     assert_eq!(windows, HashMap::from([(1, Some(7)), (2, None)]));
@@ -288,9 +315,9 @@ fn state_since_is_dropped_when_the_screen_overrides_the_status() {
     let prompt = [" Do you want to proceed?", " ❯ 1. Yes", " Esc to cancel"];
     let since = |state| TerminalSession { state_since: Some(5), ..session(Provider::Claude, state) };
 
-    let overridden = apply_screen(since(TerminalState::Working), Some(snapshot("t", &prompt)));
+    let overridden = apply_screen(since(TerminalState::Working), Some(snapshot("t", &prompt)), false);
     assert_eq!((overridden.state, overridden.state_since), (TerminalState::Waiting, None));
-    let already = apply_screen(since(TerminalState::Waiting), Some(snapshot("t", &prompt)));
+    let already = apply_screen(since(TerminalState::Waiting), Some(snapshot("t", &prompt)), false);
     assert_eq!((already.state, already.state_since), (TerminalState::Waiting, Some(5)));
 }
 
@@ -330,7 +357,7 @@ fn failed_read_keeps_the_last_known_window_of_listed_terminals() {
     let failed = ConsoleSnapshot { pid: 1, hwnd: None, title: None, screen: None, typed: None, processes: vec![] };
     let hidden = ConsoleSnapshot { hwnd: None, pid: 3, ..snapshot("t", &["oi"]) };
 
-    let (_, windows) = join(vec![listed(1), listed(2), listed(3)], vec![failed, hidden], &previous);
+    let (_, windows) = join(vec![listed(1), listed(2), listed(3)], vec![failed, hidden], &previous, |_| false);
 
     // 1 falhou e 2 não respondeu: mantêm a janela; 3 foi lido e não tem janela; 4 saiu da lista
     assert_eq!(windows, HashMap::from([(1, Some(7)), (2, Some(8)), (3, None)]));
@@ -428,5 +455,26 @@ fn live_list() {
     for s in with_windows(found, &statuses) {
         let answers = s.host.map(|h| statuses.contains_key(&h));
         println!("== {} {:?} {:?} host={:?} responde={answers:?} janela={}", s.pid, s.provider, s.project, s.host, s.has_window);
+    }
+}
+
+/// Acompanha por `CCU_LIVE_SECS` os Codex abertos nesta máquina, só lendo, e escreve cada mudança de
+/// estado: `CCU_LIVE_APP=<app.exe> CCU_LIVE_SECS=40 cargo test live_codex -- --ignored --nocapture`
+#[cfg(windows)]
+#[test]
+#[ignore]
+fn live_codex_states() {
+    let secs: u64 = std::env::var("CCU_LIVE_SECS").unwrap().parse().unwrap();
+    let terminals = Terminals::default();
+    let start = Instant::now();
+    let mut last: HashMap<u32, (TerminalState, bool)> = HashMap::new();
+    while start.elapsed().as_secs() < secs {
+        for s in terminals.read(false).into_iter().filter(|s| s.provider == Provider::Codex) {
+            let now = (s.state, s.activity.is_some());
+            if last.insert(s.pid, now) != Some(now) {
+                println!("{:.1}s {} {:?} linha={}", start.elapsed().as_secs_f32(), s.pid, now.0, now.1);
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(400));
     }
 }
