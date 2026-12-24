@@ -1,0 +1,220 @@
+/* Terminal de verdade no ampliado, mascotes e a pergunta sobre reabrir os terminais. */
+.tc .tc-logo:has(.mascot) {
+  width: 48px;
+  height: 44px;
+  background: none;
+  overflow: visible;
+}
+.mascot {
+  display: block;
+  width: 48px;
+  height: 44px;
+  user-select: none;
+}
+.tc-screen.is-live {
+  padding: 6px 2px 4px 8px;
+}
+.live {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+.zoom-body .tc:has(.live:focus-within) {
+  border-color: var(--pc);
+}
+.live-term {
+  position: absolute;
+  inset: 0;
+}
+.live .xterm-viewport {
+  background: transparent !important;
+}
+.live-parked,
+.live-ended {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  margin: 0;
+  border: 0;
+  background: rgba(18, 19, 17, 0.86);
+  color: #f8f8f3;
+  font-size: 14px;
+  text-align: center;
+}
+.live-parked {
+  cursor: pointer;
+}
+.live-parked b {
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 650;
+}
+.live-parked span {
+  color: #c6c7bf;
+}
+.mon-btn.confirm {
+  border-color: var(--critical-ink);
+  color: var(--critical-ink);
+}
+.mon-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* ---------- pergunta: reabrir os terminais? ---------- */
+body.view-recover {
+  background: var(--bg);
+}
+body.view-recover #app {
+  height: 100%;
+}
+.rec {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  box-sizing: border-box;
+  height: 100%;
+  padding: 18px 20px;
+}
+.rec header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.rec header .mascot {
+  flex: none;
+  width: 92px;
+  height: 84px;
+}
+.rec h1 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 650;
+  line-height: 1.25;
+}
+.rec p {
+  margin: 6px 0 0;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.rec .lost-main {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.rec ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rec li {
+  overflow: hidden;
+  padding: 8px 2px;
+  border-top: 1px solid var(--border);
+  color: var(--text-2);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rec li b {
+  margin-right: 8px;
+  color: var(--text-1);
+}
+.rec footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+.rec footer .btn {
+  min-width: 96px;
+  height: 36px;
+  font-size: 14px;
+}
+
+/* ---------- menu do botão direito ---------- */
+.ctx-back {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+}
+.ctx {
+  position: absolute;
+  min-width: 248px;
+  max-width: 340px;
+  padding: 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface-1);
+  box-shadow: var(--shadow);
+  font-size: 13px;
+}
+.mon .ctx:focus-visible {
+  outline: none;
+}
+.ctx hr {
+  height: 1px;
+  margin: 5px 8px;
+  border: 0;
+  background: var(--border-strong);
+}
+.ctx button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  width: 100%;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-1);
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.mon .ctx button:focus {
+  outline: none;
+  background: var(--surface-3);
+}
+.ctx .danger,
+.ctx .confirm {
+  color: var(--critical-ink);
+}
+.mon .ctx button.confirm:is(*, :focus) {
+  background: var(--critical-ink);
+  color: var(--surface-1);
+  font-weight: 600;
+}
+.ctx [aria-disabled="true"] {
+  color: var(--text-3);
+  cursor: default;
+}
+.ctx small {
+  color: var(--text-3);
+  font-size: 11.5px;
+}
+.mon-notice {
+  position: fixed;
+  bottom: 18px;
+  left: 50%;
+  z-index: 40;
+  max-width: min(560px, 90vw);
+  margin: 0;
+  padding: 10px 16px;
+  border: 1px solid var(--critical-ink);
+  border-radius: 10px;
+  background: var(--surface-1);
+  box-shadow: var(--shadow);
+  color: var(--critical-ink);
+  font-size: 13px;
+  transform: translateX(-50%);
+}

@@ -166,7 +166,19 @@ body.style-island { display: block; }
   background: var(--warning);
   animation: isl-beat 1.6s ease-in-out infinite;
 }
-.isl-compact .isl-mark { order: 0; }
+.isl-compact .isl-mark { order: 0; position: relative; }
+.isl-compact .isl-mark[data-profile]:not([data-profile=""])::after {
+  content: attr(data-profile);
+  position: absolute;
+  bottom: -4px;
+  right: -5px;
+  font: 700 10px/12px system-ui;
+  width: 12px;
+  text-align: center;
+  border-radius: 50%;
+  background: white;
+  color: black;
+}
 .isl-val { order: 2; }
 .isl-ring { order: 3; }
 .isl[data-svc="major"] .isl-dot { background: var(--serious); }

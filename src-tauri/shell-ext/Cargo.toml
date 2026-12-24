@@ -1,0 +1,50 @@
+# Extensão do Explorer (menu do botão direito do Windows 11). Crate separada do app: gera só a
+# DLL e o executável mínimo do pacote. Ver ..\..\build-extensao.ps1.
+[package]
+name = "claude-codex-menu"
+version = "1.0.0"
+description = "Menu \"Abrir com IA\" do Explorer do Windows 11"
+authors = ["Claude + Codex Usage"]
+edition = "2021"
+rust-version = "1.82"
+publish = false
+
+[workspace]
+
+[lib]
+name = "claude_codex_menu"
+crate-type = ["cdylib", "rlib"]
+
+# sem o harness padrão: o próprio executável de teste faz o papel do app, gravando o que recebeu
+[[test]]
+name = "com"
+harness = false
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Ole",
+    "Win32_System_SystemInformation",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_WindowsAndMessaging",
+] }
+windows-core = "0.61"
+
+# só o "Explorer" de mentira do teste implementa estas interfaces
+[target.'cfg(windows)'.dev-dependencies]
+windows = { version = "0.61", features = [
+    "Win32_System_SystemServices",
+    "Win32_UI_Controls",
+    "Win32_UI_Shell_PropertiesSystem",
+] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true
+# "unwind": o `catch_unwind` da fronteira COM depende disto
+panic = "unwind"

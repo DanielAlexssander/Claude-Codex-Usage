@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "monitor",
+  "description": "Permissões da janela dos terminais e da pergunta sobre reabri-los: chamar os comandos do app e ouvir as configurações",
+  "windows": ["monitor", "recover"],
+  "permissions": ["core:default"]
+}

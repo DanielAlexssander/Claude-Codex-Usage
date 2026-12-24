@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -29,6 +29,8 @@ pub struct ErrInfo {
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
     pub codex: Option<Box<Snapshot>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub codex_profiles: Vec<Snapshot>,
     pub usage: Option<Value>,
     pub profile: Option<Value>,
     pub creds: Option<OAuthCreds>,
@@ -78,7 +80,12 @@ pub struct AppState {
     pub pinned: AtomicBool,
     settings_dirty: AtomicBool,
     last_panel_hide: Mutex<Option<Instant>>,
+    /// até quando perder o foco não esconde o painel (um terminal está abrindo)
+    panel_held_until: Mutex<Option<Instant>>,
 }
+
+/// O console leva alguns segundos para aparecer numa máquina ocupada.
+const PANEL_HOLD: Duration = Duration::from_secs(10);
 
 impl AppState {
     pub fn new(config_dir: PathBuf, cache_dir: PathBuf) -> Self {
@@ -112,6 +119,7 @@ impl AppState {
             pinned: AtomicBool::new(false),
             settings_dirty: AtomicBool::new(false),
             last_panel_hide: Mutex::new(None),
+            panel_held_until: Mutex::new(None),
         }
     }
 
@@ -147,6 +155,15 @@ impl AppState {
                 let _ = std::fs::rename(&tmp, self.cache_dir.join("cache.json"));
             }
         }
+    }
+
+    /// O app vai abrir uma janela que toma o foco: o painel continua aberto.
+    pub fn hold_panel(&self) {
+        *self.panel_held_until.lock().unwrap() = Some(Instant::now() + PANEL_HOLD);
+    }
+
+    pub fn panel_held(&self) -> bool {
+        self.panel_held_until.lock().unwrap().is_some_and(|until| Instant::now() < until)
     }
 
     pub fn note_panel_hidden(&self) {

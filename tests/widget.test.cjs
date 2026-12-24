@@ -47,11 +47,19 @@ async function mount(claude = 40, codex = 47) {
     cancelAnimationFrame: key => frames.delete(key), clearTimeout: key => timers.delete(key),
     window: { addEventListener() {}, setTimeout(fn, delay) { timers.set(++id, { fn, delay }); return id; } },
   };
+  const storage = new Map();
+  context.localStorage = { getItem: k => storage.get(k), setItem: (k, v) => storage.set(k, v) };
+  const provider = ts.transpileModule(readFileSync('src/lib/provider.ts', 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const shared = {};
+  vm.runInNewContext(provider, { ...context, exports: shared, require: () => mocks['../lib/ipc'] });
+  mocks['../lib/provider'] = shared;
   vm.runInNewContext(source, context);
   context.exports.mountWidget(root);
   await new Promise(resolve => setImmediate(resolve));
   return {
-    snapshot, settings, elements,
+    snapshot, settings, elements, nextProfile: () => events.get("next-codex-profile")(),
     number: () => elements.get('.w-n-main .v').textContent,
     switchTo(provider, metric = 'five_hour') {
       events.get('settings')({ ...settings, provider, widgetMetric: metric });
@@ -123,4 +131,25 @@ test('switching during the countdown restarts rotation with the new provider', a
   assert.equal(h.elements.get('.w').classList.contains('time'), false);
   h.nextTimer();
   assert.equal(h.elements.get('.w-n-time').textContent, '5h00');
+});
+
+test('PgDn cycles Codex profiles, retains selection, ignores Claude and clears missing data', async () => {
+  const h = await mount();
+  h.snapshot.codex.codexProfiles = [11, null, 83].map(value => value == null ? {} :
+    { usage: [{ ...h.snapshot.codex.usage[0], utilization: value }] });
+  h.nextProfile();
+  h.switchTo('codex');
+  assert.equal(h.number(), '47');
+  for (const [i, expected] of [[1,'11'],[2,'–'],[3,'83'],[0,'47'],[1,'11']]) {
+    h.nextProfile();
+    assert.equal(h.number(), expected);
+    assert.equal(h.elements.get('.w-profile').textContent, String(i));
+    h.refresh();
+    assert.equal(h.number(), expected);
+  }
+  h.switchTo('claude');
+  h.nextProfile();
+  assert.equal(h.number(), '40');
+  h.switchTo('codex');
+  assert.equal(h.number(), '11');
 });

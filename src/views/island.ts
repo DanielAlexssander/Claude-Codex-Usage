@@ -2,7 +2,7 @@
 // Fechada mostra a logo e o % da janela principal; ao parar o mouse em cima ela se expande
 // (o Rust acompanha o cursor e manda "island-open") com os limites e as ações rápidas.
 // Medidas iguais às de src-tauri/src/island.rs e src/styles/island.css.
-import { providerSnapshot } from "../lib/provider";
+import { providerSnapshot, selectedProfile, watchWidgetProfile } from "../lib/provider";
 import { invoke, isTauri, listen } from "../lib/ipc";
 import { limitWindows, planLabel, serviceIssue } from "../lib/normalize";
 import { ago, duration, esc } from "../lib/format";
@@ -152,7 +152,9 @@ export function mountIsland(root: HTMLElement, initial: Settings) {
     last = raw;
     const codex = settings.provider === "codex";
     const s = providerSnapshot(raw, settings.provider);
-    const label = codex ? "Codex" : "Claude";
+    const profile = codex ? selectedProfile(raw) : 0;
+    const label = codex ? "Codex" + (profile || "") : "Claude";
+    root.querySelector(".isl-compact .isl-mark")!.setAttribute("data-profile", codex ? String(profile) : "");
     root.querySelectorAll(".isl-mark").forEach((el) => (el.innerHTML = providerMark(settings.provider)));
     isl.setAttribute("aria-label", `Uso do ${label}`);
     name.textContent = label;
@@ -215,6 +217,10 @@ export function mountIsland(root: HTMLElement, initial: Settings) {
   // ---------- dados ----------
   setEdge(settings.islandEdge);
   invoke<Snapshot>("get_snapshot").then(render);
+  watchWidgetProfile(() => settings.provider === "codex" ? last : null, () => {
+    if (last) render(last);
+    restartRotation();
+  });
   listen<Snapshot>("snapshot", render);
   listen<boolean>("refreshing", (b) => isl.classList.toggle("busy", b));
   listen<Settings>("settings", (st) => {

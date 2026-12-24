@@ -2,6 +2,10 @@ import "./styles/tokens.css";
 import "./styles/widget.css";
 import "./styles/panel.css";
 import "./styles/island.css";
+import "./styles/monitor.css";
+import "./styles/monitor-canvas.css";
+import "./styles/accounts.css";
+import "./styles/monitor-live.css";
 import { invoke, listen, isTauri } from "./lib/ipc";
 import { applyPrefs } from "./lib/prefs";
 import type { Settings } from "./lib/types";
@@ -29,6 +33,10 @@ if (view === "widget") {
       if ((next.widgetStyle ?? "circle") !== style) location.reload();
     });
   });
+} else if (view === "monitor") {
+  import("./views/monitor").then((m) => m.mountMonitor(root));
+} else if (view === "recover") {
+  import("./views/recover").then((m) => m.mountRecover(root));
 } else {
   import("./views/panel").then((m) => m.mountPanel(root));
 }

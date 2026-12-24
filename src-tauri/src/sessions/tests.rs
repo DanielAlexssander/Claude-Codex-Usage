@@ -1,0 +1,432 @@
+use super::*;
+use terminal_host::protocol::HOST_FLAG;
+
+fn args(list: &[&str]) -> Vec<String> {
+    list.iter().map(|s| s.to_string()).collect()
+}
+
+#[test]
+fn a_read_that_ends_after_the_window_closed_releases_the_reader() {
+    let terminals = Terminals::default();
+    terminals.reading.lock().unwrap().failing = true; // marca o estado de uma leitura
+    terminals.stop_if_closed(true);
+    assert!(terminals.reading.lock().unwrap().failing, "janela aberta: nada muda");
+    terminals.stop_if_closed(false);
+    assert!(!terminals.reading.lock().unwrap().failing, "janela fechada: estado solto");
+}
+
+#[test]
+fn codex_without_arguments_or_with_a_prompt_has_a_screen() {
+    assert!(is_codex_tui(&args(&[])));
+    assert!(is_codex_tui(&args(&["resume", "--last"])));
+    assert!(is_codex_tui(&args(&["conserte o teste"])));
+    assert!(is_codex_tui(&args(&["-m", "exec", "--search"])));
+    assert!(is_codex_tui(&args(&["-c", "model=x", "--full-auto"])));
+}
+
+#[test]
+fn codex_subcommands_without_screen_are_filtered() {
+    for sub in ["app-server", "exec", "e", "mcp-server", "mcp", "login", "logout", "sandbox", "review", "proto"] {
+        assert!(!is_codex_tui(&args(&[sub])), "{sub}");
+    }
+    assert!(!is_codex_tui(&args(&["-c", "features.x=true", "app-server", "--listen"])));
+    assert!(!is_codex_tui(&args(&["--config", "a=b", "-c", "c=d", "app-server"])));
+    assert!(!is_codex_tui(&args(&["--config=a=b", "exec", "oi"])));
+}
+
+#[test]
+fn codex_account_comes_from_the_home_folder() {
+    assert_eq!(codex_account(Some(Path::new("/home/a/.codex1"))), "codex1");
+    assert_eq!(codex_account(Some(Path::new("/home/a/.codex"))), "codex");
+    assert_eq!(codex_account(Some(Path::new("/home/a/conta-extra/"))), "conta-extra");
+    assert_eq!(codex_account(None), "codex");
+    assert_eq!(codex_account(Some(Path::new(""))), "codex");
+}
+
+// ---------------- descoberta ----------------
+
+struct TempDir(PathBuf);
+impl TempDir {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("claude-usage-sessions-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        TempDir(dir)
+    }
+    fn write(&self, file: &str, content: &str) {
+        std::fs::write(self.0.join(file), content).unwrap();
+    }
+}
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn proc(name: &str, parent: u32, started_secs: u64) -> ProcInfo {
+    ProcInfo { name: name.into(), parent: Some(parent), started_secs, ..ProcInfo::default() }
+}
+
+fn claude_json(pid: u32, started: i64, extra: &str) -> String {
+    format!(r#"{{"pid":{pid},"cwd":"/dev/meu-projeto","startedAt":{started}{extra}}}"#)
+}
+
+const OWN: u32 = 500;
+
+#[test]
+fn reads_only_live_interactive_claude_sessions() {
+    let dir = TempDir::new("claude");
+    dir.write(
+        "10.json",
+        &claude_json(10, 2000, r#","kind":"interactive","entrypoint":"cli","name":"assunto","status":"busy","statusUpdatedAt":2500"#),
+    );
+    dir.write("11.json", &claude_json(11, 1000, "")); // sem kind/entrypoint: vale
+    dir.write("12.json", "{ isto não é json");
+    dir.write("13.json", &claude_json(13, 1, "")); // pid morto
+    dir.write("14.json", &claude_json(14, 1, r#","kind":"background""#));
+    dir.write("15.json", &claude_json(15, 1, r#","entrypoint":"sdk-ts""#));
+    dir.write("16.json", &claude_json(16, 1, "")); // pid reaproveitado por outro programa
+    dir.write("nota.txt", &claude_json(17, 1, ""));
+    let procs = HashMap::from([
+        (10, proc("claude.exe", 1, 2)),
+        (11, proc("node.exe", 1, 1)),
+        (14, proc("claude.exe", 1, 1)),
+        (15, proc("claude.exe", 1, 1)),
+        (16, proc("notepad.exe", 1, 1)),
+        (17, proc("claude.exe", 1, 1)),
+    ]);
+
+    let found = discover(&[dir.0.clone(), dir.0.join("não-existe")], &procs, OWN);
+
+    assert_eq!(found.iter().map(|s| s.pid).collect::<Vec<_>>(), [11, 10]);
+    let session = &found[1];
+    assert_eq!(session.provider, Provider::Claude);
+    assert_eq!(session.account, None);
+    assert_eq!(session.project, "meu-projeto");
+    assert_eq!(session.cwd, "/dev/meu-projeto");
+    assert_eq!(session.title.as_deref(), Some("assunto"));
+    assert_eq!(session.state, TerminalState::Working);
+    assert_eq!(session.state_since, Some(2500));
+    assert_eq!(session.started_at, Some(2000));
+}
+
+fn codex_proc(parent: u32, started_secs: u64, argv: &[&str]) -> ProcInfo {
+    ProcInfo {
+        args: args(argv),
+        cwd: Some("/dev/api".into()),
+        codex_home: Some("/home/a/.codex2".into()),
+        ..proc("codex.exe", parent, started_secs)
+    }
+}
+
+#[test]
+fn lists_codex_tuis_and_skips_daemons_and_children() {
+    let procs = HashMap::from([
+        (20, codex_proc(1, 9, &[])),
+        (21, codex_proc(20, 10, &[])), // filho de outro codex listado
+        (22, codex_proc(1, 3, &["app-server"])),
+        (23, codex_proc(22, 4, &[])), // filho de um codex que não é listado: vale
+        (24, ProcInfo { never_ran: true, ..codex_proc(1, 5, &[]) }), // criado suspenso e abandonado
+    ]);
+
+    let found = discover(&[], &procs, OWN);
+
+    assert_eq!(found.iter().map(|s| s.pid).collect::<Vec<_>>(), [23, 20]);
+    let session = &found[1];
+    assert_eq!(session.provider, Provider::Codex);
+    assert_eq!(session.account.as_deref(), Some("codex2"));
+    assert_eq!(session.project, "api");
+    assert_eq!(session.state, TerminalState::Unknown);
+    assert_eq!(session.started_at, Some(9000));
+    assert_eq!(session.state_since, None);
+}
+
+#[test]
+fn skips_processes_started_by_the_app_itself() {
+    let dir = TempDir::new("proprio");
+    dir.write("31.json", &claude_json(31, 1, ""));
+    let procs = HashMap::from([
+        (OWN, proc("claude-usage.exe", 1, 100)),
+        (30, proc("cmd.exe", OWN, 101)),
+        (31, proc("claude.exe", 30, 102)),
+        (32, codex_proc(30, 103, &[])),
+        // o pai morreu e o pid dele foi reaproveitado pelo app, que nasceu depois: não é filho
+        (33, codex_proc(OWN, 50, &[])),
+    ]);
+
+    let found = discover(std::slice::from_ref(&dir.0), &procs, OWN);
+
+    assert_eq!(found.iter().map(|s| s.pid).collect::<Vec<_>>(), [33]);
+}
+
+// ---------------- junção com a tela ----------------
+
+fn session(provider: Provider, state: TerminalState) -> TerminalSession {
+    TerminalSession {
+        pid: 1,
+        provider,
+        account: None,
+        project: "p".into(),
+        cwd: "/p".into(),
+        root: "/p".into(),
+        resume: Resume::default(),
+        title: None,
+        state,
+        state_since: None,
+        answered_at: None,
+        started_at: Some(1),
+        activity: None,
+        screen: None,
+        host: None,
+        has_window: true,
+    }
+}
+
+fn snapshot(title: &str, text: &[&str]) -> ConsoleSnapshot {
+    let lines = text.iter().map(|l| vec![(l.to_string(), -1, -1)]).collect();
+    ConsoleSnapshot {
+        pid: 1,
+        hwnd: Some(7),
+        title: Some(title.into()),
+        screen: Some(TerminalScreen { cols: 80, rows: text.len() as u16, cursor: None, lines }),
+        typed: None,
+        processes: vec![],
+    }
+}
+
+#[test]
+fn screen_fills_codex_title_state_and_activity() {
+    let read = snapshot("⠋ api", &["• Working (3s • esc to interrupt)"]);
+    let got = apply_screen(session(Provider::Codex, TerminalState::Unknown), Some(read.clone()));
+    assert_eq!(got.title.as_deref(), Some("api"));
+    assert_eq!(got.state, TerminalState::Working);
+    assert_eq!(got.activity.as_deref(), Some("Working (3s • esc to interrupt)"));
+    assert_eq!(got.screen, read.screen);
+}
+
+#[test]
+fn claude_activity_only_appears_while_working() {
+    let read = snapshot("título do console", &["✻ Forming… (2s)"]);
+    let busy = apply_screen(session(Provider::Claude, TerminalState::Working), Some(read.clone()));
+    assert_eq!(busy.activity.as_deref(), Some("Forming… (2s)"));
+    assert_eq!(busy.title, None, "o título do Claude vem do arquivo da sessão");
+    let idle = apply_screen(session(Provider::Claude, TerminalState::Idle), Some(read));
+    assert_eq!((idle.state, idle.activity), (TerminalState::Idle, None));
+}
+
+#[test]
+fn unreadable_screen_keeps_claude_status_and_leaves_codex_unknown() {
+    let claude = apply_screen(session(Provider::Claude, TerminalState::Working), None);
+    assert_eq!((claude.state, claude.screen), (TerminalState::Working, None));
+    let codex = apply_screen(session(Provider::Codex, TerminalState::Unknown), None);
+    assert_eq!(codex.state, TerminalState::Unknown);
+}
+
+#[test]
+fn session_serializes_in_the_contract_shape() {
+    let json = serde_json::to_value(session(Provider::Codex, TerminalState::Waiting)).unwrap();
+    assert_eq!(json["provider"], "codex");
+    assert_eq!(json["state"], "waiting");
+    assert_eq!(json["startedAt"], 1);
+    assert!(json["stateSince"].is_null() && json["screen"].is_null() && json["account"].is_null());
+}
+
+#[test]
+fn only_two_variables_are_taken_from_the_environment() {
+    let env = |list: &[&str]| list.iter().map(OsString::from).collect::<Vec<_>>();
+    let value = |list: &[&str]| variable(&env(list), "CODEX_HOME");
+    assert_eq!(value(&["PATH=/bin", "Codex_Home=/home/a/.codex3"]).as_deref(), Some("/home/a/.codex3"));
+    assert_eq!(value(&["CODEX_HOMEX=/x", "sem-igual"]), None);
+}
+
+#[test]
+fn claude_session_knows_how_to_be_reopened() {
+    let dir = TempDir::new("retomar");
+    dir.write("10.json", &claude_json(10, 2000, r#","sessionId":"abc","updatedAt":9000"#));
+    let claude = ProcInfo { args: args(&["--chrome"]), code_mode: true, ..proc("claude.exe", 1, 2) };
+
+    let found = discover(std::slice::from_ref(&dir.0), &HashMap::from([(10, claude)]), OWN);
+
+    let expected = Resume { session_id: Some("abc".into()), chrome: true, code_mode: true, last_activity: Some(9000), ..Resume::default() };
+    assert_eq!(found[0].resume, expected);
+}
+
+#[test]
+fn project_root_is_the_repository_that_holds_the_folder() {
+    let dir = TempDir::new("raiz");
+    let deep = dir.0.join("repo").join("src").join("lib");
+    std::fs::create_dir_all(&deep).unwrap();
+    std::fs::create_dir_all(dir.0.join("repo").join(".git")).unwrap();
+    let text = |p: &Path| p.to_string_lossy().into_owned();
+    assert_eq!(project_root(&text(&deep)), text(&dir.0.join("repo")));
+    // sem repositório, a própria pasta; caminho de rede nem é consultado
+    assert_eq!(project_root(&text(&dir.0)), text(&dir.0));
+    assert_eq!(project_root(r"\\servidor\x"), r"\\servidor\x");
+}
+
+#[test]
+fn only_listed_terminals_receive_keys() {
+    let terminals = Terminals::default();
+    let keys = vec![KeyInput::Text { text: "oi".into() }];
+    assert_eq!(terminals.type_keys(1, keys).unwrap_err(), GONE);
+    assert!(terminals.screen(1).is_err());
+}
+
+#[test]
+fn joins_screens_by_pid_and_remembers_each_window() {
+    let other = TerminalSession { pid: 2, ..session(Provider::Codex, TerminalState::Unknown) };
+    let found = vec![session(Provider::Claude, TerminalState::Idle), other];
+
+    let (sessions, windows) = join(found, vec![snapshot("t", &["oi"])], &HashMap::new());
+
+    assert_eq!(sessions.iter().map(|s| (s.pid, s.screen.is_some())).collect::<Vec<_>>(), [(1, true), (2, false)]);
+    assert_eq!(windows, HashMap::from([(1, Some(7)), (2, None)]));
+}
+
+#[test]
+fn state_since_is_dropped_when_the_screen_overrides_the_status() {
+    let prompt = [" Do you want to proceed?", " ❯ 1. Yes", " Esc to cancel"];
+    let since = |state| TerminalSession { state_since: Some(5), ..session(Provider::Claude, state) };
+
+    let overridden = apply_screen(since(TerminalState::Working), Some(snapshot("t", &prompt)));
+    assert_eq!((overridden.state, overridden.state_since), (TerminalState::Waiting, None));
+    let already = apply_screen(since(TerminalState::Waiting), Some(snapshot("t", &prompt)));
+    assert_eq!((already.state, already.state_since), (TerminalState::Waiting, Some(5)));
+}
+
+#[test]
+fn rejects_session_files_older_than_the_process_that_holds_the_pid() {
+    let dir = TempDir::new("antigo");
+    dir.write("40.json", &claude_json(40, 1000, ""));
+    dir.write("41.json", &claude_json(41, 1000, ""));
+    let procs = HashMap::from([
+        (40, proc("claude.exe", 1, 6)), // nasceu 5 s depois: dentro da tolerância
+        (41, proc("node.exe", 1, 7)),   // pid reaproveitado
+    ]);
+
+    let found = discover(std::slice::from_ref(&dir.0), &procs, OWN);
+
+    assert_eq!(found.iter().map(|s| s.pid).collect::<Vec<_>>(), [40]);
+}
+
+#[test]
+fn repeated_pid_keeps_only_the_newest_file() {
+    let dir = TempDir::new("repetido");
+    dir.write("a.json", &claude_json(10, 1000, ""));
+    dir.write("b.json", &claude_json(10, 3000, ""));
+    dir.write("11.json", &claude_json(11, 2000, ""));
+    let procs = HashMap::from([(10, proc("claude.exe", 1, 1)), (11, proc("claude.exe", 1, 1))]);
+
+    let found = discover(std::slice::from_ref(&dir.0), &procs, OWN);
+
+    let got: Vec<_> = found.iter().map(|s| (s.pid, s.started_at)).collect();
+    assert_eq!(got, [(11, Some(2000)), (10, Some(3000))]);
+}
+
+#[test]
+fn failed_read_keeps_the_last_known_window_of_listed_terminals() {
+    let listed = |pid| TerminalSession { pid, ..session(Provider::Codex, TerminalState::Unknown) };
+    let previous = HashMap::from([(1, Some(7)), (2, Some(8)), (3, Some(9)), (4, Some(10))]);
+    let failed = ConsoleSnapshot { pid: 1, hwnd: None, title: None, screen: None, typed: None, processes: vec![] };
+    let hidden = ConsoleSnapshot { hwnd: None, pid: 3, ..snapshot("t", &["oi"]) };
+
+    let (_, windows) = join(vec![listed(1), listed(2), listed(3)], vec![failed, hidden], &previous);
+
+    // 1 falhou e 2 não respondeu: mantêm a janela; 3 foi lido e não tem janela; 4 saiu da lista
+    assert_eq!(windows, HashMap::from([(1, Some(7)), (2, Some(8)), (3, None)]));
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn reused_process_list_forgets_dead_processes() {
+    let mut child = std::process::Command::new("ping")
+        .args(["-n", "30", "127.0.0.1"])
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    let mut system = System::new();
+    let alive = system_processes(&mut system).contains_key(&pid);
+    child.kill().unwrap();
+    child.wait().unwrap();
+
+    assert!(alive);
+    assert!(!system_processes(&mut system).contains_key(&pid));
+}
+
+#[test]
+fn minimized_window_gets_the_last_list_without_reading() {
+    let terminals = Terminals::default();
+    let listed = session(Provider::Claude, TerminalState::Idle);
+    let windows = HashMap::from([(1, Some(7))]);
+    assert!(terminals.read_with(true, |_, _| panic!("minimizada não lê")).is_empty());
+
+    let read = terminals.read_with(false, |_, _| (vec![listed.clone()], windows.clone()));
+    let paused = terminals.read_with(true, |_, _| panic!("minimizada não lê"));
+
+    assert_eq!((read, paused), (vec![listed.clone()], vec![listed]));
+    assert_eq!(terminals.windows(), windows);
+    // janela fechada: a lista, que carrega as telas, não fica na memória
+    terminals.stop();
+    assert!(terminals.read_with(true, |_, _| panic!("minimizada não lê")).is_empty());
+}
+
+// ---------------- comandos interceptados ----------------
+
+fn host_proc(parent: u32, started_secs: u64, flag: &str) -> ProcInfo {
+    ProcInfo { args: args(&[flag, "codex.cmd"]), ..proc(HOST_EXE, parent, started_secs) }
+}
+
+#[test]
+fn a_terminal_kept_by_a_host_is_recognized_and_its_command_is_not_listed() {
+    let shim = ProcInfo { intercepted: true, ..codex_proc(1, 1, &[]) };
+    let procs = HashMap::from([
+        (30, shim),
+        (31, host_proc(30, 2, HOST_FLAG)),
+        (36, host_proc(31, 2, "--exec")), // auxiliar que abre os `.cmd`: mesmo executável, mas não atende
+        (32, proc("cmd.exe", 36, 3)),
+        (33, codex_proc(32, 4, &[])), // a CLI de verdade
+        (34, proc("cmd.exe", 33, 5)),
+        (35, codex_proc(34, 6, &[])), // aberta em outra janela por algo que roda na CLI
+        (40, codex_proc(1, 7, &[])),  // aberta sem passar pelo comando
+    ]);
+
+    let found = discover(&[], &procs, OWN);
+
+    let hosts: Vec<_> = found.iter().map(|s| (s.pid, s.host)).collect();
+    assert_eq!(hosts, [(33, Some(31)), (35, None), (40, None)]);
+}
+
+#[test]
+fn only_a_kept_terminal_can_be_without_a_window() {
+    use terminal_host::protocol::{Attached, Size};
+    let base = codex_session(1, &codex_proc(1, 1, &[]));
+    let session = |pid, host| TerminalSession { pid, host, ..base.clone() };
+    let status = |attached| Status { size: Size { cols: 80, rows: 24 }, attached };
+    let statuses = HashMap::from([
+        (10, status(vec![Attached { viewer: Viewer::App, pid: 5 }])),
+        (11, status(vec![Attached { viewer: Viewer::App, pid: 5 }, Attached { viewer: Viewer::Window, pid: 6 }])),
+    ]);
+    let sessions = vec![session(1, Some(10)), session(2, Some(11)), session(3, Some(12)), session(4, None)];
+    let shown: Vec<bool> = with_windows(sessions, &statuses).iter().map(|s| s.has_window).collect();
+    assert_eq!(shown, [false, true, true, true]);
+}
+
+/// O que o app vê agora nesta máquina, sem mexer em nada: `CCU_LIVE_BIN=<pasta dos comandos>
+/// cargo test live_list -- --ignored --nocapture`.
+#[cfg(windows)]
+#[test]
+#[ignore = "lê os terminais abertos"]
+fn live_list() {
+    let mut system = System::new();
+    let procs = system_processes(&mut system);
+    for (pid, p) in procs.iter().filter(|(_, p)| is_listed_codex(p) || p.name == HOST_EXE) {
+        println!("{pid} {} pai={:?} args={:?} cwd={:?}", p.name, p.parent, p.args, p.cwd);
+    }
+    let found = open_sessions(&mut system);
+    let statuses = hosted::statuses(&found.iter().filter_map(|s| s.host).collect::<Vec<_>>());
+    for s in with_windows(found, &statuses) {
+        let answers = s.host.map(|h| statuses.contains_key(&h));
+        println!("== {} {:?} {:?} host={:?} responde={answers:?} janela={}", s.pid, s.provider, s.project, s.host, s.has_window);
+    }
+}

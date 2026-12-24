@@ -83,6 +83,7 @@ body.view-widget {
   opacity: 0.8;
   transition: opacity 0.3s;
 }
+.w-profile { font-size: 10px; line-height: 1; }
 .w-cc { width: 10px; line-height: 0; }
 .w-brand img, .w-brand svg { width: 100%; height: auto; vertical-align: middle; } /* sem display: respeita logo-light/logo-dark */
 .w-cc .logo { filter: drop-shadow(0 0 2px rgba(217, 119, 87, 0.5)); }

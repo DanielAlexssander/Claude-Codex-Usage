@@ -14,6 +14,12 @@ struct FileState {
 
 #[derive(Default)]
 pub struct CodexScanner {
+    primary: ProfileScanner,
+    extra: [ProfileScanner; 3],
+}
+
+#[derive(Default)]
+struct ProfileScanner {
     stats: Scanner,
     files: HashMap<PathBuf, FileState>,
     limits: Option<Value>,
@@ -76,6 +82,18 @@ impl CodexScanner {
     pub fn scan(&mut self) -> Snapshot {
         let base = std::env::var_os("CODEX_HOME").map(PathBuf::from)
             .or_else(|| dirs::home_dir().map(|p| p.join(".codex"))).unwrap_or_default();
+        let mut snapshot = self.primary.scan_home(base);
+        if let Some(home) = dirs::home_dir() {
+            snapshot.codex_profiles = self.extra.iter_mut().enumerate()
+                .map(|(i, scanner)| scanner.scan_home(home.join(format!(".codex{}", i + 1))))
+                .collect();
+        }
+        snapshot
+    }
+}
+
+impl ProfileScanner {
+    fn scan_home(&mut self, base: PathBuf) -> Snapshot {
         let mut snapshot = self.scan_root(base.join("sessions"));
         // Read again each cycle so logout or a changed login cannot retain an old name/email.
         let auth = std::fs::read(base.join("auth.json")).ok()
@@ -155,6 +173,17 @@ impl CodexScanner {
 mod tests {
     use super::*;
     #[test]
+    fn independent_profiles_keep_separate_limits() {
+        let mut profiles = CodexScanner::default();
+        let missing = std::env::temp_dir().join(format!("codex-empty-{}", std::process::id()));
+        profiles.primary.limits = Some(json!({"five_hour":{"utilization":15}}));
+        profiles.extra[1].limits = Some(json!({"five_hour":{"utilization":72}}));
+        assert_eq!(profiles.primary.scan_home(missing.clone()).usage.unwrap()["five_hour"]["utilization"], 15);
+        assert_eq!(profiles.extra[1].scan_home(missing.clone()).usage.unwrap()["five_hour"]["utilization"], 72);
+        assert!(profiles.extra[0].scan_home(missing).usage.is_none());
+    }
+
+    #[test]
     fn account_exposes_only_display_fields() {
         let claims = json!({"name":" Pessoa Exemplo ", "email":"pessoa@example.com",
             "sub":"private-subject", "https://api.openai.com/auth":{"chatgpt_plan_type":"plus", "chatgpt_account_id":"private-id"}});
@@ -219,7 +248,7 @@ mod tests {
         let first = event(100, 40, 20);
         let second = event(180, 70, 35);
         std::fs::write(&path, format!("{meta}\n{context}\n{first}\n{first}\n{second}")).unwrap();
-        let mut scanner = CodexScanner::default();
+        let mut scanner = ProfileScanner::default();
         let s = scanner.scan_root(root.clone());
         assert_eq!(s.local.unwrap().today.total, 120);
         assert_eq!(s.usage.unwrap()["five_hour"]["utilization"], 47.0);

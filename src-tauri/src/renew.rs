@@ -121,6 +121,8 @@ fn run_hidden(app: &AppHandle, failed_exp: Option<i64>) -> Result<bool, String> 
     // dessas chamadas de inicialização que o Claude Code percebe o token vencido e o renova)
     cmd.env("DISABLE_AUTOUPDATER", "1");
     cmd.env("TERM", "xterm-256color");
+    // o Claude de verdade, e não o comando interceptado: este é encerrado daqui a pouco
+    cmd.env(terminal_host::protocol::DIRECT_VAR, "1");
     let mut child = pty.slave.spawn_command(cmd).map_err(|e| format!("não iniciou o claude: {e}"))?;
     drop(pty.slave);
 

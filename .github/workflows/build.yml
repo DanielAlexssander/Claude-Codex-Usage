@@ -30,9 +30,31 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri -> target
+          workspaces: |
+            src-tauri -> target
+            src-tauri/shell-ext -> target
+            src-tauri/terminal-host -> target
 
       - run: npm ci
+
+      # antes do app: os arquivos gerados aqui vão embutidos no .exe
+      - name: Extensão do menu do Windows 11
+        if: matrix.platform == 'windows-latest'
+        shell: powershell
+        run: ./build-extensao.ps1
+
+      - name: Testes da extensão do menu
+        if: matrix.platform == 'windows-latest'
+        run: cargo test --manifest-path src-tauri/shell-ext/Cargo.toml
+
+      - name: Comandos claude e codex interceptados
+        if: matrix.platform == 'windows-latest'
+        shell: powershell
+        run: ./build-terminal.ps1
+
+      - name: Testes dos comandos interceptados
+        if: matrix.platform == 'windows-latest'
+        run: cargo test --manifest-path src-tauri/terminal-host/Cargo.toml
 
       - name: Testes do back-end
         if: matrix.platform == 'windows-latest'

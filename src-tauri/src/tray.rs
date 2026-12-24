@@ -1,5 +1,6 @@
 //! Ícone na bandeja (Windows) / barra de menus (macOS).
 
+use crate::monitor;
 use crate::state::AppState;
 use crate::windows::{self, tray_anchor};
 use std::sync::Mutex;
@@ -25,6 +26,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let autostart_on = app.autolaunch().is_enabled().unwrap_or(false);
 
     let open = MenuItem::with_id(app, "open", "Abrir painel de uso", true, None::<&str>)?;
+    let terminals = MenuItem::with_id(app, "monitor", "Ver terminais das IAs", true, None::<&str>)?;
     let refresh = MenuItem::with_id(app, "refresh", "Atualizar agora", true, None::<&str>)?;
     let widget = CheckMenuItem::with_id(app, "widget", "Mostrar widget flutuante", true, widget_visible, None::<&str>)?;
     let reset = MenuItem::with_id(app, "reset_pos", "Recolocar widget no canto", true, None::<&str>)?;
@@ -34,7 +36,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let quit = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
     let sep1 = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&open, &refresh, &sep1, &widget, &reset, &share, &autostart, &web, &sep2, &quit])?;
+    let menu = Menu::with_items(app, &[&open, &terminals, &refresh, &sep1, &widget, &reset, &share, &autostart, &web, &sep2, &quit])?;
 
     app.manage(TrayHandles(Mutex::new(Some(TrayItems { widget: widget.clone(), share: share.clone(), autostart: autostart.clone() }))));
 
@@ -44,6 +46,14 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open" => windows::show_panel(app, None),
+            "monitor" => {
+                // criar janela dentro do evento do menu trava no Windows: vai para a runtime assíncrona
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    // a falha já fica registrada no log por `monitor::open`
+                    let _ = monitor::open(&app);
+                });
+            }
             "refresh" => request_refresh(app),
             "widget" => {
                 let st = app.state::<AppState>();

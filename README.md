@@ -49,11 +49,88 @@ Os limites de 5 horas e semanal refletem o **último registro local**, com aviso
 
 O painel do Codex mostra nome, e-mail, iniciais e plano no mesmo layout do Claude. Os campos de perfil são lidos do login local em `CODEX_HOME/auth.json` (ou `~/.codex/auth.json`) e atualizados a cada ciclo de leitura. Apenas nome, e-mail e plano são enviados à interface. Se esse arquivo ou os dados de perfil não estiverem disponíveis, o painel mostra uma identificação genérica da conta.
 
+## Janela de terminais
+
+Mostra, lado a lado, todos os **Claude Code** e **Codex** abertos em terminais: a tela de cada um, a pasta, o assunto e se está **trabalhando**, **aguardando você** (um pedido de permissão ou aprovação) ou **parado**. Abra pelo botão de terminal no cabeçalho do painel ou por **Ver terminais das IAs**, no menu da bandeja. A janela abre maximizada; fechá-la não encerra o app.
+
+- **Ordem:** primeiro os do Claude, depois os do Codex, com os terminais do mesmo projeto (o mesmo repositório) lado a lado e marcados com a mesma cor.
+- **Grade ou Canvas:** o canvas é uma área livre com um grupo para o Claude e outro para o Codex, e linhas entre os terminais do mesmo projeto (animadas enquanto algum deles trabalha). Arraste o fundo para andar, use a roda do mouse para aproximar, arraste cartões ou o título de um grupo para reposicionar. **Ajustar** enquadra tudo; **Organizar** desfaz as posições arrastadas.
+- **Botão direito num cartão** (ou Shift+F10): abrir, ir para a janela do terminal, trazer para o app, marcar como visto, abrir a pasta do projeto, copiar o caminho dela e encerrar (pede confirmação).
+- **Encerrar** termina a IA e fecha também o terminal em que ela rodava (`cmd`, PowerShell ou bash). Um script que chamou a IA não é interrompido: nesse caso a janela fica aberta e o app avisa.
+- **Usar um terminal:** clique num cartão (ou Enter). Nos abertos pelos comandos `claude` e `codex` aparece o terminal completo, com histórico, cores, seleção e mouse; nos outros, um espelho da parte visível da tela (veja [abaixo](#terminais-dentro-do-app)). Nos dois, o que você digita vai para a IA. **Shift+Enter** quebra a linha; com um trecho selecionado, Ctrl+C copia.
+- **Mascotes do Claude e do Codex:** o ícone de cada terminal mostra o que ele está fazendo: dormindo quando está parado, chamando você quando espera uma resposta e, trabalhando, a ferramenta em uso.
+- **Terminou e você ainda não viu:** quando a IA termina uma tarefa, o cartão fica com o contorno verde pulsando e a etiqueta **Terminou**, e o mascote pula e acena. Some ao abrir o terminal no app, ou quando a IA volta a trabalhar ou a perguntar. O que o Claude terminou com esta janela fechada também aparece. Quando o Claude só compacta sozinho a conversa de um terminal parado, isso não conta como tarefa.
+- **Teclas do app no terminal ampliado:** **F11** tela cheia, **Shift+Esc** volta, **Ctrl+PageUp** e **Ctrl+PageDown** trocam de terminal.
+- **Tela cheia:** botão **Tela cheia** ou **F11**. Com um terminal ampliado, só ele fica na tela.
+- **Filtros:** Todos, Trabalhando, Aguardando você e Parados.
+- **Ir para o terminal:** traz a janela do terminal para a frente.
+- **Abas:** cada aba do Windows Terminal aparece como um cartão, mas **Ir para o terminal** não troca de aba. Se o terminal estiver em outra aba, troque na janela.
+
+O app só digita num terminal o que você digita com ele ampliado. A leitura e o controle são só no Windows, e um terminal aberto como administrador só funciona se o app também for.
+
+### Terminais dentro do app
+
+Com a opção **Terminais dentro do app** ligada (o padrão), os comandos `claude`, `codex`, `codex1`, `codex2` e `codex3` digitados em qualquer terminal passam antes pelo app, na ideia do `tmux`: a IA roda num processo em segundo plano, e a janela em que você digitou e a do app mostram **o mesmo** terminal.
+
+- **Um lugar por vez:** o tamanho é o do lugar em uso; o outro mostra um aviso e volta com qualquer tecla.
+- **Fechar a janela do Windows encerra a IA**, e o terminal sai do app. Fechar o app não encerra nada.
+- **Terminais que já estavam abertos**, ou abertos pelo caminho completo do programa, só podem ser espelhados. **Trazer para o app** encerra a IA (com Ctrl+C, só quando está parada) e retoma a mesma conversa no app. Ele fica com a etiqueta **sem janela** até você usar **Abrir janela**; para terminar, use **Encerrar**.
+- **Sem passar pelo app:** comandos que não abrem a interface (`claude -p`, `codex exec`, `claude mcp`…), terminais de administrador e qualquer comando com `CLAUDE_CODEX_USAGE_DIRECT=1`. Se o app não conseguir abrir o processo, a CLI abre direto.
+
+Para isso o app grava os comandos em `%LOCALAPPDATA%\com.claudeusage.widget\bin` e põe essa pasta no início do PATH do **seu usuário**, sem administrador. O PATH de antes fica em `%LOCALAPPDATA%\com.claudeusage.widget\path-anterior.txt`. Vale para os terminais abertos depois disso. Desligar a opção, em **Configurações → Sistema**, tira a pasta do PATH; **desligue-a antes de apagar o app**.
+
+## Terminais depois de uma queda de luz
+
+Enquanto o app está aberto, ele anota a cada minuto quais terminais do Claude Code e do Codex estão abertos. Quando o computador desliga e o app volta a abrir, ele **pergunta se você quer reabri-los**. Com **Sim**, todos voltam na mesma pasta, conta e conversa (`claude --resume`, `codex resume`), com o de atividade mais recente por último, na frente. O modo Chrome e o code mode são mantidos; outras opções de linha de comando, não.
+
+- Para a pergunta aparecer sozinha, deixe ligados **Reabrir terminais após queda de luz** e **Iniciar com o Windows**, nas configurações. **Não** descarta a lista.
+- Um terminal aberto há menos de um minuto pode não ter sido anotado.
+- Com a opção desligada, ou se você saiu do app antes de desligar, o painel e a janela de terminais mostram a lista com **Reabrir todos** e **Descartar**.
+- Um pedido que estava em andamento não continua sozinho: a conversa volta e você pede para continuar.
+
+## Botão direito do Windows
+
+Em **Configurações → Botão direito do Windows**, ligue **Abrir com IA**. Pastas, o fundo de uma pasta aberta e unidades ganham o submenu **Abrir com IA**, que abre o terminal já no diretório clicado:
+
+- **Claude**: `claude`;
+- **Claude Code Mode**: `claude` com `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1`;
+- **Claude Chrome**: `claude --chrome`;
+- **Codex**, **Codex 1**, **Codex 2** e **Codex 3**: uma opção para cada conta (`codex`, `codex1`, `codex2`, `codex3`).
+
+Caminhos de rede (`\\servidor\pasta`) não são aceitos: mapeie a pasta como unidade.
+
+### Windows 11: primeiro nível do menu
+
+O primeiro nível do menu do Windows 11 só aceita pacotes assinados, por isso o `.exe` traz uma extensão própria. Ligar a chave instala, sem modo de desenvolvedor:
+
+- o pacote **Claude + Codex Usage (botão direito)** (aparece em Configurações → Aplicativos), com os arquivos em `%LOCALAPPDATA%\com.claudeusage.widget\menu\`;
+- o certificado autoassinado desse pacote, em **Pessoas Confiáveis** (nunca nas autoridades raiz). O Windows pede autorização (UAC) para confiar nele no computador. A chave privada é apagada no build, logo depois de assinar o pacote.
+
+Se a instalação falhar ou a autorização for negada, fica o menu de registro (abaixo) e o cartão mostra o motivo. Se o menu não aparecer depois de ligar, reinicie o Explorer. Se um clique no menu não abrir nada, o motivo fica em `%LOCALAPPDATA%\com.claudeusage.widget\erro.log`.
+
+Se a chave já estava ligada pelo menu de registro, o cartão oferece **Passar para o primeiro nível**. Ao atualizar o app, a extensão instalada é atualizada sozinha no próximo início, sem pedir autorização de novo.
+
+### Windows 10, ou sem a extensão
+
+As entradas são gravadas só em `HKEY_CURRENT_USER`, sem administrador; no Windows 11 ficam em **Mostrar mais opções** (ou Shift + botão direito).
+
+### Como remover
+
+Antes de desligar, feche os terminais abertos por este menu: os do primeiro nível podem fechar junto com a extensão.
+
+Desligue a chave: saem o pacote, o certificado e os arquivos (se o certificado estiver no computador, o Windows pede autorização). Se a autorização for negada, o cartão avisa que o certificado continua confiável e oferece **Concluir remoção**. **Desligue a chave antes de apagar ou desinstalar o app**; o desinstalador não remove a extensão.
+
+Se o app já foi apagado: desinstale **Claude + Codex Usage (botão direito)** em Configurações → Aplicativos, apague o certificado **Claude Codex Usage** em Pessoas Confiáveis (`certlm.msc` para o do computador, `certmgr.msc` para o do usuário) e a pasta `%LOCALAPPDATA%\com.claudeusage.widget\menu\`.
+
 ## Privacidade: tudo é local
 
 - O app só **lê** o login que o Claude Code já salvou: `%USERPROFILE%\.claude\.credentials.json` no Windows, Keychain "Claude Code-credentials" no macOS. Ele nunca grava nem renova esse token.
 - As chamadas de rede são para `api.anthropic.com` (`/api/oauth/usage` e `/api/oauth/profile`), a mesma que o próprio Claude Code faz, e para a página pública `status.claude.com/api/v2/summary.json` (sem credencial; dá para desligar nas configurações). Não existe servidor intermediário.
 - No modo Codex o app só **lê** os logs de sessão e o `auth.json` locais do Codex, e envia à interface apenas nome, e-mail e plano. Tokens e credenciais nunca saem do back-end, e o Codex não gera nenhuma chamada de rede.
+- Só enquanto a [janela de terminais](#janela-de-terminais) está aberta (e não minimizada), o app lê a tela visível dos terminais do Claude Code e do Codex, e envia ao terminal ampliado o que você digita. O conteúdo das telas e o que é digitado ficam apenas na memória: não vão para disco, log nem rede.
+- Os [terminais dentro do app](#terminais-dentro-do-app) guardam as últimas 10.000 linhas na memória do processo de cada um, até a IA ser encerrada. Só o seu usuário, nesta máquina, consegue se conectar a eles.
+- Para reabrir terminais depois de uma queda de luz, o app lê os arquivos de sessão em `~/.claude/sessions`, a primeira linha dos registros em `CODEX_HOME/sessions`, os argumentos e as variáveis `CODEX_HOME` e `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` dos processos do Claude e do Codex. Guarda em `terminais.json`, na pasta de configurações, só pasta, identificador da conversa, assunto, conta, modo e hora da última atividade.
+- A janela de terminais segue a opção **Aparecer em transmissão de tela**: por padrão, não aparece em compartilhamentos, gravações nem prints.
 - Configurações e cache ficam em `%APPDATA%\com.claudeusage.widget` (Windows) ou `~/Library/Application Support/com.claudeusage.widget` (macOS).
 
 ## Requisitos de uso
@@ -76,6 +153,8 @@ O script instala o que faltar via `winget` (Node.js, Rust e VS Build Tools C++) 
 
 - `Claude + Codex Usage.exe`: executável único (~6–10 MB), roda sem instalar.
 - `Claude + Codex Usage_1.0.0_x64-setup.exe` / `.msi`: instaladores, opcionais.
+
+A extensão do menu do Windows 11 é gerada antes por `build-extensao.ps1` (o `build-windows.ps1` já o chama) e vai dentro do `.exe`. Ela precisa do Windows SDK (`makeappx.exe` e `signtool.exe`, instalados junto com o Build Tools); sem ele o app é gerado sem a extensão e usa o menu de registro. Os comandos `claude` e `codex` interceptados são gerados por `build-terminal.ps1`, também embutidos no `.exe`. Se for compilar com `npx tauri build`, rode os dois scripts antes.
 
 ### macOS
 
@@ -115,6 +194,8 @@ npm install
 npm run dev        # interface no navegador com dados de demonstração (http://localhost:1420)
 npm run app:dev    # app completo (Tauri) com hot-reload
 cargo test --manifest-path src-tauri/Cargo.toml
+cargo test --manifest-path src-tauri/shell-ext/Cargo.toml   # menu do Windows 11 (só carrega a DLL)
+cargo test --manifest-path src-tauri/terminal-host/Cargo.toml   # comandos interceptados
 ```
 
 No modo navegador dá para simular estados pela URL: `?view=widget&five=92`, `?view=panel&error=auth`, `?view=panel&plan=team` (conta de organização; o padrão é uma conta individual Max).
@@ -132,9 +213,19 @@ src-tauri/ (Rust, dentro do mesmo executável)
   windows.rs       widget/painel: posição por monitor, área útil, arrastar, auto-ocultar
   tray.rs          ícone/menu da bandeja, tooltip com %
   codex.rs         leitura incremental de ~/.codex/sessions (limites, tokens, perfil do auth.json)
-src/ (TypeScript + CSS, sem framework, ~35 KB)
+  context_menu.rs  chave "Abrir com IA": extensão do Windows 11 ou menu de registro
+  sessions.rs      terminais abertos: projeto, estado, tela
+  console*.rs      processo auxiliar que lê a tela e digita no console
+  recovery/        anota os terminais abertos e pergunta se deve reabri-los depois de uma queda de luz
+  intercept.rs     instala os comandos claude e codex do app no PATH do usuário
+  hosted*.rs       conexão com os terminais mantidos pelo app; adopt.rs traz os que só eram espelhados
+  menu_extension.rs instala/remove o pacote, a DLL do menu e o certificado
+src-tauri/shell-ext/ (crate própria) DLL do menu (IExplorerCommand) e AppxManifest.xml
+src-tauri/terminal-host/ (crate própria) comandos interceptados e o processo que mantém cada terminal
+src/ (TypeScript + CSS, sem framework; xterm.js no terminal ampliado)
   views/widget.ts  anel animado (sessão + semana), clique abre / arrastar move
-  views/panel.ts   painel com abas: Visão geral, Atividade, Modelos, Projetos e Configurações
+  views/panel.ts   painel com abas: Visão geral, Atividade, Modelos, Projetos, Contas (Codex) e Configurações
+  views/monitor*.ts janela de terminais: grade, canvas e terminal ampliado
   lib/provider.ts  escolhe o snapshot do Claude ou do Codex conforme a IA selecionada
   lib/normalize.ts interpreta o payload de uso de forma tolerante (campos novos aparecem sozinhos)
 ```
@@ -149,4 +240,4 @@ src/ (TypeScript + CSS, sem framework, ~35 KB)
 
 ### Logos
 
-A marca do Claude fica em `src/assets/brand/claude-logo.svg` (opcionalmente `claude-logo-dark.svg` para o tema escuro). Detalhes em `src/assets/brand/LEIA-ME.md`.
+A marca do Claude fica em `src/assets/brand/claude-logo.svg` (opcionalmente `claude-logo-dark.svg` para o tema escuro). Detalhes em `src/assets/brand/LEIA-ME.md`. Os mascotes do Claude vêm do mascot-studio, que **não tem licença de uso**, e o do Codex é um desenho próprio de um personagem da OpenAI: veja `src/assets/mascot/LEIA-ME.md` e `src/assets/mascot-codex/LEIA-ME.md` antes de distribuir.

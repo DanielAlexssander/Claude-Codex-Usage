@@ -1,6 +1,8 @@
 // Ponte com o back-end Rust. Fora do Tauri (ex.: `npm run dev` no navegador)
 // usa dados de demonstração, o que facilita ajustar o visual.
-import type { Settings, Snapshot } from "./types";
+import type { KeyInput, LostTerminal, Settings, Snapshot, TerminalScreen } from "./types";
+import { mockAttach, mockDetach, mockWrite } from "./mock-live";
+import { mockTerminals } from "./mock-terminals";
 
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -22,6 +24,15 @@ export async function listen<T>(event: string, cb: (payload: T) => void): Promis
   const handler = (e: Event) => cb((e as CustomEvent).detail as T);
   window.addEventListener(`mock:${event}`, handler);
   return () => window.removeEventListener(`mock:${event}`, handler);
+}
+
+/** Mostra um terminal mantido pelo app; cada mensagem dele chega em `onFrame`. Devolve a conexão. */
+export async function attachTerminal(pid: number, cols: number, rows: number, onFrame: (frame: Uint8Array) => void): Promise<number> {
+  if (!isTauri) return mockAttach(mockTerminalList().find((t) => t.pid === pid)?.screen ?? null, cols, rows, onFrame);
+  const { Channel, invoke } = await import("@tauri-apps/api/core");
+  const events = new Channel<ArrayBuffer | number[]>();
+  events.onmessage = (message) => onFrame(new Uint8Array(message));
+  return invoke<number>("attach_terminal", { pid, cols, rows, events });
 }
 
 export async function startDragging() {
@@ -49,7 +60,8 @@ let mockSettings: Settings = {
   // prévia no navegador: ?view=widget&style=island&edge=left
   widgetStyle: new URLSearchParams(location.search).get("style") === "island" ? "island" : "circle",
   islandEdge: (["top", "bottom", "left", "right"] as const).find((e) => e === new URLSearchParams(location.search).get("edge")) ?? "top",
-  theme: "system",
+  // prévia no navegador: ?theme=light|dark
+  theme: (["light", "dark"] as const).find((v) => v === new URLSearchParams(location.search).get("theme")) ?? "system",
   notifications: true,
   thresholds: [75, 90],
   widgetMetric: "five_hour",
@@ -61,11 +73,16 @@ let mockSettings: Settings = {
   hideFullscreen: true,
   hideOnShare: true,
   serviceStatus: true,
+  restoreTerminals: true,
+  interceptCommands: true,
+  interceptAvailable: true,
   shortcutKeys: "Control+Alt+U",
   shortcutFailed: new URLSearchParams(location.search).get("shortcutfail") === "1",
   autostart: true,
   pinned: false,
   platform: "windows",
+  contextMenu: "off",
+  contextMenuExtension: true,
 };
 
 function mockClaudeSnapshot(): Snapshot {
@@ -148,10 +165,10 @@ function mockClaudeSnapshot(): Snapshot {
         { model: "claude-haiku-4-5-20251001", display: "Haiku 4.5", input: 80000, output: 52000, cacheRead: 900000, cacheWrite: 30000, total: 1062000, cost: 0.6, messages: 120 },
       ],
       projects: [
-        { name: "api-backend", total: 88_000_000, cost: 71.2, messages: 1300, sessions: 7, lastTs: now / 1000 - 300 },
-        { name: "app-web", total: 51_000_000, cost: 40.1, messages: 820, sessions: 5, lastTs: now / 1000 - 7200 },
-        { name: "claude-usage", total: 27_000_000, cost: 22.9, messages: 410, sessions: 4, lastTs: now / 1000 - 60 },
-        { name: "scripts", total: 11_000_000, cost: 9.3, messages: 190, sessions: 2, lastTs: now / 1000 - 86400 * 2 },
+        { name: "api-backend", path: "C:\\Users\\ana\\dev\\api-backend", total: 88_000_000, cost: 71.2, messages: 1300, sessions: 7, lastTs: now / 1000 - 300 },
+        { name: "app-web", path: "C:\\Users\\ana\\dev\\app-web", total: 51_000_000, cost: 40.1, messages: 820, sessions: 5, lastTs: now / 1000 - 7200 },
+        { name: "claude-usage", path: "C:\\Users\\ana\\dev\\claude-usage", total: 27_000_000, cost: 22.9, messages: 410, sessions: 4, lastTs: now / 1000 - 60 },
+        { name: "scripts", path: "C:\\Users\\ana\\scripts", total: 11_000_000, cost: 9.3, messages: 190, sessions: 2, lastTs: now / 1000 - 86400 * 2 },
         { name: "docs", total: 5_000_000, cost: 3.1, messages: 90, sessions: 1, lastTs: now / 1000 - 86400 * 4 },
       ],
       lastActivity: Math.floor(now / 1000) - 45,
@@ -201,6 +218,13 @@ function mockSnapshot(): Snapshot {
   codex.error = null;
   codex.renewing = false;
   if (codex.local) codex.local.models = codex.local.models.map((m, i) => ({ ...m, model: `codex-demo-${i}`, display: `Codex · modelo ${i + 1}`, priced: false }));
+  const extra = (five: number, week: number, n: number): Snapshot => ({
+    ...codex,
+    usage: { five_hour: { utilization: five, resets_at: new Date(Date.now() + n * 3000000).toISOString() }, seven_day: { utilization: week, resets_at: new Date(Date.now() + n * 86400000).toISOString() } },
+    profile: { plan: n === 2 ? "pro" : "plus", account: { name: `Conta ${n}`, email: `conta${n}@example.com` } },
+    updatedAt: Date.now() - n * 3600000,
+  });
+  codex.codexProfiles = [extra(82, 64, 1), extra(12, 91, 2), { ...codex, usage: null, updatedAt: null, profile: null }];
   return { ...claude, codex };
 }
 
@@ -228,12 +252,77 @@ function mockService(kind: string | null, now: number): Snapshot["service"] {
   return { ...base, indicator: "none", description: "All Systems Operational", incidents: [], components: [] };
 }
 
+/** prévia: ?lost=3 terminais perdidos na queda de luz */
+function mockLost(): LostTerminal[] {
+  return mockTerminals(new URLSearchParams(location.search).get("lost") ?? "0").map((t) => ({ ...t, lastActivity: t.startedAt }));
+}
+
+/** prévia do controle: o que se digita aparece na última linha da tela */
+const mockTyped = new Map<number, string>();
+function mockType(pid: number, keys: KeyInput[]) {
+  const apply = (text: string, key: KeyInput) =>
+    "text" in key ? text + key.text : "paste" in key ? text + key.paste : key.key === "Backspace" ? [...text].slice(0, -1).join("") : key.key === "Enter" ? "" : text;
+  mockTyped.set(pid, keys.reduce(apply, mockTyped.get(pid) ?? ""));
+}
+function mockScreen(pid: number): TerminalScreen | null {
+  const screen = mockTerminalList().find((t) => t.pid === pid)?.screen;
+  if (!screen) return null;
+  const text = mockTyped.get(pid) ?? "";
+  return { ...screen, cursor: [text.length + 2, screen.lines.length], lines: [...screen.lines, [["> " + text, 15, -1]]] };
+}
+
+let mockFullscreen = false;
+let mockReads = 0;
+
+/** prévia: ?n=0..12 terminais; ?cols=210 colunas; ?finish=3 os que trabalham terminam em 3 s; ?fail=1 falha depois da 1ª leitura */
+const mockEnded = new Set<number>();
+function mockTerminalList() {
+  const q = new URLSearchParams(location.search);
+  if (q.get("fail") && mockReads++ > 0) throw "Falha simulada na leitura.";
+  return mockTerminals(q.get("n"), q.get("cols"), q.get("finish")).filter((t) => !mockEnded.has(t.pid));
+}
+
 async function mockInvoke(cmd: string, args?: Record<string, unknown>): Promise<unknown> {
   switch (cmd) {
     case "toggle_provider":
       mockSettings.provider = mockSettings.provider === "codex" ? "claude" : "codex";
       window.dispatchEvent(new CustomEvent("mock:settings", { detail: mockSettings }));
       return null;
+    case "get_terminals":
+      return mockTerminalList();
+    case "get_terminal_screen":
+      return mockScreen(Number(args?.pid));
+    case "type_in_terminal":
+      mockType(Number(args?.pid), args?.keys as KeyInput[]);
+      return null;
+    case "write_terminal":
+      mockWrite(Number(args?.id), String(args?.data));
+      return null;
+    case "detach_terminal":
+      mockDetach(Number(args?.id));
+      return null;
+    case "adopt_terminal":
+      await new Promise((resolve) => setTimeout(resolve, 900));
+      throw "Na prévia do navegador não há terminal para trazer.";
+    case "get_lost_terminals":
+      return mockLost();
+    case "reopen_lost_terminals":
+      setTimeout(() => window.dispatchEvent(new CustomEvent("mock:lost-terminals", { detail: [] })), 900);
+      return { opened: mockLost().length, failures: [] };
+    case "open_monitor":
+      window.open(`${location.pathname}?view=monitor`, "_blank");
+      return null;
+    case "is_monitor_fullscreen":
+      return mockFullscreen;
+    case "toggle_monitor_fullscreen":
+      return (mockFullscreen = !mockFullscreen);
+    case "open_terminal_folder":
+      throw "Na prévia do navegador não há pasta para abrir.";
+    case "end_terminal":
+      mockEnded.add(Number(args?.pid));
+      return null;
+    case "focus_terminal":
+      throw "Na prévia do navegador não há janela de terminal para abrir.";
     case "get_snapshot":
       return mockSnapshot();
     case "get_settings":
@@ -244,6 +333,9 @@ async function mockInvoke(cmd: string, args?: Record<string, unknown>): Promise<
       return mockSettings;
     case "set_autostart":
       mockSettings = { ...mockSettings, autostart: !!args?.enabled };
+      return mockSettings;
+    case "set_context_menu":
+      mockSettings = { ...mockSettings, contextMenu: args?.enabled ? "extension" : "off" };
       return mockSettings;
     case "open_settings":
       window.dispatchEvent(new CustomEvent("mock:open-settings"));

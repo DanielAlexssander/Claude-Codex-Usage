@@ -1,4 +1,4 @@
-import { providerSnapshot } from "../lib/provider";
+import { providerSnapshot, selectedProfile, watchWidgetProfile } from "../lib/provider";
 import { invoke, listen, startDragging } from "../lib/ipc";
 import { limitWindows, serviceIssue } from "../lib/normalize";
 import { when, pct } from "../lib/format";
@@ -21,7 +21,7 @@ export function mountWidget(root: HTMLElement) {
       </svg>
       <div class="w-core">
         <div class="w-stack">
-          <div class="w-brand"><span class="w-cc">${claudeMark()}</span></div>
+          <div class="w-brand"><span class="w-cc">${claudeMark()}</span><b class="w-profile"></b></div>
           <div class="w-num"><span class="w-n w-n-main"><span class="v">–</span><i>%</i></span><span class="w-n w-n-alt"><span class="v">–</span><i>%</i></span><span class="w-n w-n-time">–</span></div>
           <div class="w-lbl"><span class="w-l-main">sessão</span><span class="w-l-alt">semana</span><span class="w-l-time">restam</span></div>
         </div>
@@ -71,9 +71,12 @@ export function mountWidget(root: HTMLElement) {
 
   function render(s: Snapshot) {
     last = s;
+    const profile = provider === "codex" ? selectedProfile(s) : 0;
+    const label = provider === "codex" ? "Codex" + (profile || "") : "Claude";
+    root.querySelector(".w-profile")!.textContent = provider === "codex" ? String(profile) : "";
     s = providerSnapshot(s, provider);
     root.querySelector(".w-cc")!.innerHTML = providerMark(provider);
-    w.setAttribute("aria-label", `Uso do ${provider === "codex" ? "Codex" : "Claude"} — clique para abrir`);
+    w.setAttribute("aria-label", `Uso do ${label} — clique para abrir`);
     // ponto de aviso quando o próprio Claude está instável (status.claude.com)
     const issue = serviceIssue(s);
     w.dataset.svc = issue?.severity ?? "";
@@ -90,7 +93,7 @@ export function mountWidget(root: HTMLElement) {
       nMain.textContent = nAlt.textContent = "–";
       w.classList.remove("has-alt", "alt", "time");
       aimRing(undefined);
-      w.title = s.error?.message ?? "Sem dados de uso ainda — abra o painel.";
+      w.title = label + " · " + (s.error?.message ?? "Sem dados de uso ainda — abra o painel.");
       return;
     }
     const prevLevel = w.dataset.level;
@@ -117,7 +120,7 @@ export function mountWidget(root: HTMLElement) {
       current = displayed;
     }
 
-    const lines = [`${main.label}: ${pct(main.utilization)}` + (main.resetsAt ? ` · reinicia ${when(main.resetsAt)}` : "")];
+    const lines = [label, `${main.label}: ${pct(main.utilization)}` + (main.resetsAt ? ` · reinicia ${when(main.resetsAt)}` : "")];
     if (other) lines.push(`${other.label}: ${pct(other.utilization)}` + (other.resetsAt ? ` · reinicia ${when(other.resetsAt)}` : ""));
     if (s.error) lines.push(`⚠ ${s.error.message}`);
     if (issue) lines.push(`⚠ ${issue.title}${s.service?.incidents[0] ? `: ${s.service.incidents[0].name}` : ""}`);
@@ -200,6 +203,14 @@ export function mountWidget(root: HTMLElement) {
     provider = st.provider;
     metric = st.widgetMetric;
     invoke<Snapshot>("get_snapshot").then(render);
+  });
+  watchWidgetProfile(() => provider === "codex" ? last : null, () => {
+    cancelAnimationFrame(animation);
+    current = null;
+    w.classList.remove("alt");
+    if (last) render(last);
+    w.classList.toggle("alt", hovering && !!other);
+    rotate(false);
   });
   listen<Snapshot>("snapshot", render);
   listen<boolean>("refreshing", (b) => w.classList.toggle("busy", b));

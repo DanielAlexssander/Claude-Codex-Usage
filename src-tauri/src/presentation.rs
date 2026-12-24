@@ -1,17 +1,17 @@
 //! Atalho global e "modo apresentação" do widget.
 //!
 //!  * Atalho Ctrl+Alt+U (⌘⌥U no macOS) abre/fecha o painel de qualquer lugar.
-//!  * Opção "aparecer em transmissão de tela": desligada, o widget e o painel ficam fora de
-//!    compartilhamentos de tela, gravações e prints (continuam visíveis para você). No Windows usa
-//!    `WDA_EXCLUDEFROMCAPTURE`, no macOS `NSWindowSharingNone`.
+//!  * Opção "aparecer em transmissão de tela": desligada, o widget, o painel e a janela dos
+//!    terminais ficam fora de compartilhamentos de tela, gravações e prints (continuam visíveis
+//!    para você). No Windows usa `WDA_EXCLUDEFROMCAPTURE`, no macOS `NSWindowSharingNone`.
 //!  * Windows: o widget some enquanto outro app está em tela cheia ou apresentando
 //!    (PowerPoint, vídeo em tela cheia, jogo) e volta sozinho depois.
 
 use crate::state::AppState;
-use crate::{diag_log, windows};
+use crate::{diag_log, monitor, recover_window, windows};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 #[cfg(target_os = "macos")]
@@ -27,10 +27,34 @@ pub static SHORTCUT_FAILED: AtomicBool = AtomicBool::new(false);
 pub static PROVIDER_SHORTCUT_FAILED: AtomicBool = AtomicBool::new(false);
 static PROVIDER_SHORTCUT: Mutex<Option<String>> = Mutex::new(None);
 
+pub const PROFILE_SHORTCUT: &str = "PageDown";
+pub static PROFILE_SHORTCUT_FAILED: AtomicBool = AtomicBool::new(false);
+
+// Release PageDown when the widget returns to Claude.
+pub fn sync_profile_shortcut(app: &AppHandle) {
+    let enabled = app.state::<AppState>().settings.lock().unwrap().provider == "codex";
+    let gs = app.global_shortcut();
+    let result = match (enabled, gs.is_registered(PROFILE_SHORTCUT)) {
+        (true, false) => gs.register(PROFILE_SHORTCUT),
+        (false, true) => gs.unregister(PROFILE_SHORTCUT),
+        _ => Ok(()),
+    };
+    PROFILE_SHORTCUT_FAILED.store(result.is_err(), Ordering::Relaxed);
+    if let Err(e) = result {
+        diag_log(&format!("atalho de conta {PROFILE_SHORTCUT}: {e}"));
+    }
+}
+
 pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     tauri_plugin_global_shortcut::Builder::new()
         .with_handler(|app, shortcut: &Shortcut, event| {
             if event.state == ShortcutState::Pressed {
+                if PROFILE_SHORTCUT.parse::<Shortcut>().ok().as_ref() == Some(shortcut) {
+                    if app.state::<AppState>().settings.lock().unwrap().provider == "codex" {
+                        let _ = app.emit_to(windows::WIDGET, "next-codex-profile", ());
+                    }
+                    return;
+                }
                 let keys = app.state::<AppState>().settings.lock().unwrap().provider_shortcut.clone();
                 if keys.parse::<Shortcut>().ok().as_ref() == Some(shortcut) {
                     crate::toggle_provider(app.clone());
@@ -45,6 +69,7 @@ pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
 /// Aplica as preferências de atalho e de captura de tela. Chamado na inicialização e quando as
 /// configurações mudam.
 pub fn apply(app: &AppHandle) {
+    sync_profile_shortcut(app);
     let (shortcut_on, hide_on_share) = {
         let s = app.state::<AppState>().settings.lock().unwrap().clone();
         (s.shortcut, s.hide_on_share)
@@ -80,8 +105,8 @@ pub fn apply(app: &AppHandle) {
         }
     }
 
-    // widget e painel: nenhum dos dois aparece na transmissão quando a opção está desligada
-    for label in [windows::WIDGET, windows::PANEL] {
+    // widget, painel e terminais: nenhum aparece na transmissão quando a opção está desligada
+    for label in [windows::WIDGET, windows::PANEL, monitor::MONITOR, recover_window::RECOVER] {
         if let Some(w) = app.get_webview_window(label) {
             let _ = w.set_content_protected(hide_on_share);
         }

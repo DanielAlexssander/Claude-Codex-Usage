@@ -75,6 +75,15 @@ Write-Host "== Instalando dependências (npm) ==" -ForegroundColor Cyan
 npm ci
 if ($LASTEXITCODE -ne 0) { Write-Host "Falha no 'npm ci'. Veja o erro acima." -ForegroundColor Red; exit 1 }
 
+# extensão do menu do botão direito do Windows 11: vai embutida no .exe (sem o Windows SDK fica de
+# fora). Não instala nada.
+& (Join-Path $PSScriptRoot "build-extensao.ps1")
+if ($LASTEXITCODE -ne 0) { Write-Host "Falha ao gerar a extensão do menu. Veja o erro acima." -ForegroundColor Red; exit 1 }
+
+# comandos claude e codex interceptados: também vão embutidos no .exe
+& (Join-Path $PSScriptRoot "build-terminal.ps1")
+if ($LASTEXITCODE -ne 0) { Write-Host "Falha ao gerar os comandos. Veja o erro acima." -ForegroundColor Red; exit 1 }
+
 Write-Host "== Compilando (release) ==" -ForegroundColor Cyan
 if ($SemInstalador) {
   npx tauri build --no-bundle

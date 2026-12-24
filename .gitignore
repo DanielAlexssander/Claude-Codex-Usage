@@ -5,3 +5,10 @@ src-tauri/gen/
 *.log
 .DS_Store
 .serena
+release
+# extensão do menu do Windows 11 (build-extensao.ps1)
+src-tauri/shell-ext/target/
+src-tauri/shell-ext/dist/
+# comandos claude e codex interceptados (build-terminal.ps1)
+src-tauri/terminal-host/target/
+src-tauri/terminal-host/dist/

@@ -43,6 +43,10 @@ pub struct Settings {
     pub hide_on_share: bool,
     /// Consulta status.claude.com e avisa no painel quando houver instabilidade.
     pub service_status: bool,
+    /// Depois de uma queda de luz, pergunta se deve reabrir os terminais de IA que estavam abertos.
+    pub restore_terminals: bool,
+    /// Os comandos `claude` e `codex` abrem em terminais que o app também controla (Windows).
+    pub intercept_commands: bool,
 }
 
 impl Default for Settings {
@@ -67,6 +71,8 @@ impl Default for Settings {
             hide_fullscreen: true,
             hide_on_share: true,
             service_status: true,
+            restore_terminals: true,
+            intercept_commands: true,
         }
     }
 }
@@ -98,7 +104,9 @@ impl Settings {
         if !matches!(self.provider.as_str(), "claude" | "codex") {
             self.provider = "claude".into();
         }
-        if self.provider_shortcut.parse::<tauri_plugin_global_shortcut::Shortcut>().is_err()
+        if self.provider_shortcut.parse::<tauri_plugin_global_shortcut::Shortcut>().ok()
+                == crate::presentation::PROFILE_SHORTCUT.parse::<tauri_plugin_global_shortcut::Shortcut>().ok()
+            || self.provider_shortcut.parse::<tauri_plugin_global_shortcut::Shortcut>().is_err()
             || self.provider_shortcut.parse::<tauri_plugin_global_shortcut::Shortcut>().ok()
                 == crate::presentation::SHORTCUT.parse::<tauri_plugin_global_shortcut::Shortcut>().ok() {
             self.provider_shortcut = "PageUp".into();
@@ -137,6 +145,8 @@ mod tests {
         assert_eq!(invalid.provider_shortcut, "PageUp");
         let conflict = Settings { provider_shortcut: crate::presentation::SHORTCUT.into(), ..Settings::default() }.sanitized();
         assert_eq!(conflict.provider_shortcut, "PageUp");
+        let reserved = Settings { provider_shortcut: "PageDown".into(), ..Settings::default() }.sanitized();
+        assert_eq!(reserved.provider_shortcut, "PageUp");
         let custom = Settings { provider_shortcut: "Control+F9".into(), ..Settings::default() }.sanitized();
         assert_eq!(custom.provider_shortcut, "Control+F9");
     }

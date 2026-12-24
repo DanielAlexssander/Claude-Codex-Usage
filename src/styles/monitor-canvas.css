@@ -1,0 +1,172 @@
+/* Janela "Terminais": modo canvas, projetos ligados e terminal controlado. */
+.mon-modes {
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+}
+.mon-modes button {
+  height: 26px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 13px;
+  cursor: pointer;
+}
+.mon-modes button[aria-pressed="true"] {
+  background: var(--surface-3);
+  color: var(--text-1);
+  font-weight: 600;
+}
+.mon .lost { margin: 12px 14px 0; font-size: 13px; }
+.mon .lost-main > b { font-size: 14px; }
+
+/* terminais do mesmo projeto: mesma cor na etiqueta e na faixa do cartão */
+.tc-project {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  padding: 0 7px;
+  border: 1px solid var(--link);
+  border-radius: 999px;
+  color: var(--text-1);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.tc-project::before {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--link);
+  content: "";
+}
+.tc[data-linked] .tc-hd { box-shadow: inset 4px 0 0 var(--link); }
+
+/* ---------- canvas ---------- */
+.cv {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background-color: var(--bg);
+  background-image: radial-gradient(circle, var(--border-strong) 1px, transparent 1.4px);
+  background-position: var(--cv-x, 0) var(--cv-y, 0);
+  background-size: var(--cv-dot, 32px) var(--cv-dot, 32px);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.cv.dragging { cursor: grabbing; }
+.cv-world {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+}
+.cv-cards > .tc {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 640px;
+  height: 440px;
+  cursor: pointer;
+}
+.cv.dragging .tc { cursor: grabbing; }
+.cv-cards .term { pointer-events: none; }
+.cv-frame {
+  --pc: var(--mon-claude);
+  position: absolute;
+  border: 2px solid color-mix(in srgb, var(--pc) 55%, transparent);
+  border-radius: 24px;
+  background: color-mix(in srgb, var(--pc) 7%, transparent);
+}
+.cv-frame[data-provider="codex"] { --pc: var(--mon-codex); }
+.cv-frame header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 58px;
+  padding: 0 24px;
+  font-size: 18px;
+  cursor: move;
+}
+.cv-frame header b { font-family: var(--font-display); font-size: 24px; font-weight: 650; }
+.cv-frame header span:last-child { color: var(--text-2); }
+.cv-frame header .logo { width: 28px; height: 28px; }
+.cv-frame[data-provider="codex"] header .logo { padding: 3px; border-radius: 8px; background: var(--mon-codex); }
+.cv-links {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+.cv-link {
+  fill: none;
+  stroke: var(--link);
+  stroke-width: 5;
+  stroke-linecap: round;
+}
+.cv-link.live { stroke-dasharray: 14 12; animation: cv-flow 0.9s linear infinite; }
+@keyframes cv-flow { to { stroke-dashoffset: -26; } }
+@media (prefers-reduced-motion: reduce) { .cv-link.live { animation: none; } }
+:root[data-motion="reduced"] .cv-link.live { animation: none; }
+.cv-label {
+  position: absolute;
+  padding: 5px 14px;
+  border: 2px solid var(--link);
+  border-radius: 999px;
+  background: var(--surface-1);
+  font-size: 17px;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+}
+.cv-tools {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface-1);
+  cursor: default;
+}
+.cv-scale { min-width: 44px; color: var(--text-2); font-size: 13px; text-align: center; }
+
+/* ---------- terminal controlado ---------- */
+.mon.immersive .mon-bar,
+.mon.immersive .lost { display: none; }
+.zoom-hint { flex: 1; min-width: 0; color: var(--text-2); font-size: 13px; }
+.zoom-err:empty { display: none; }
+.zoom-body .tc-screen { cursor: text; }
+.zoom-body .term { position: relative; user-select: text; }
+.zoom-body .tc[data-state="idle"] .term { opacity: 1; }
+.zoom-body.typing .tc { border-color: var(--pc); box-shadow: 0 0 0 2px var(--pc); }
+.zoom-keys {
+  position: absolute;
+  bottom: 20px;
+  left: 50%;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  resize: none;
+}
+.term .cur {
+  position: absolute;
+  width: 1ch;
+  height: 1.17em;
+  border: 1px solid currentColor;
+  pointer-events: none;
+}
+.zoom-body.typing .cur { background: currentColor; opacity: 0.55; }
+/* fora da tela cheia, o botão da barra de cima basta */
+.mon:not(.immersive) #zoom-full { display: none; }

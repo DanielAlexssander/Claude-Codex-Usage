@@ -1,0 +1,43 @@
+[package]
+name = "terminal-host"
+version = "1.0.0"
+description = "Mantém os terminais do Claude e do Codex vivos e os mostra em mais de uma janela (Claude + Codex Usage)"
+edition = "2021"
+rust-version = "1.82"
+publish = false
+
+# Independente do app: é compilado à parte (build-terminal.ps1) e o .exe vai embutido nele. O app usa
+# só a biblioteca (protocolo e conexão), sem o recurso "host".
+[workspace]
+
+[lib]
+name = "terminal_host"
+
+[[bin]]
+name = "claude-codex-terminal"
+path = "src/main.rs"
+required-features = ["host"]
+
+[features]
+default = ["host"]
+host = ["dep:alacritty_terminal", "dep:portable-pty", "tokio/rt", "tokio/macros"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["net", "io-util", "sync", "time"] }
+alacritty_terminal = { version = "0.26", optional = true, default-features = false }
+portable-pty = { version = "0.9", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem",
+  "Win32_System_Console", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_System_Threading",
+] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true
+panic = "unwind"

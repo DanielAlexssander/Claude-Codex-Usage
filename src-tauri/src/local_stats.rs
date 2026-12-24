@@ -167,6 +167,8 @@ pub struct ModelRow {
 #[serde(rename_all = "camelCase")]
 pub struct ProjectRow {
     pub name: String,
+    /// pasta do projeto (`cwd` da sessão); None quando o transcript não a registra
+    pub path: Option<String>,
     pub total: u64,
     pub cost: f64,
     pub messages: u32,
@@ -282,6 +284,18 @@ fn project_from_path(file: &Path) -> String {
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_default();
     enc.rsplit('-').find(|s| !s.is_empty()).unwrap_or("—").to_string()
+}
+
+/// Prefixo das chaves de projeto sem pasta conhecida (nome deduzido do caminho do transcript).
+const NO_PATH: char = '\u{1}';
+
+/// Chave interna do projeto → (nome exibido, pasta). A chave é o `cwd` completo, para que dois
+/// projetos com o mesmo nome em pastas diferentes não se misturem.
+fn project_label(key: &str) -> (String, Option<String>) {
+    match key.strip_prefix(NO_PATH) {
+        Some(name) => (name.to_string(), None),
+        None => (basename(key), Some(key.to_string())),
+    }
 }
 
 fn basename(p: &str) -> String {
@@ -531,8 +545,8 @@ impl Scanner {
             let Ok(text) = std::str::from_utf8(raw) else { continue };
             if project.is_none() && text.contains("\"cwd\"") {
                 if let Ok(l) = serde_json::from_str::<Line>(text) {
-                    if let Some(cwd) = l.cwd.as_deref() {
-                        project = Some(self.projects.id(&basename(cwd)));
+                    if let Some(cwd) = l.cwd.as_deref().filter(|c| !c.trim().is_empty()) {
+                        project = Some(self.projects.id(cwd));
                     }
                 }
             }
@@ -568,13 +582,13 @@ impl Scanner {
                 continue;
             }
             if project.is_none() {
-                if let Some(cwd) = line.cwd.as_deref() {
-                    project = Some(self.projects.id(&basename(cwd)));
+                if let Some(cwd) = line.cwd.as_deref().filter(|c| !c.trim().is_empty()) {
+                    project = Some(self.projects.id(cwd));
                 }
             }
             let proj = project.unwrap_or_else(|| {
-                let name = project_from_path(path);
-                self.projects.id(&name)
+                let key = format!("{NO_PATH}{}", project_from_path(path));
+                self.projects.id(&key)
             });
             let session = line.session_id.as_deref().unwrap_or("?");
             let key = match (msg.id.as_deref(), line.request_id.as_deref()) {
@@ -679,8 +693,9 @@ impl Scanner {
                 m.messages += 1;
 
                 let p = projects.entry(r.project).or_insert_with(|| {
+                    let (name, path) = project_label(self.projects.name(r.project));
                     (
-                        ProjectRow { name: self.projects.name(r.project).to_string(), total: 0, cost: 0.0, messages: 0, sessions: 0, last_ts: 0 },
+                        ProjectRow { name, path, total: 0, cost: 0.0, messages: 0, sessions: 0, last_ts: 0 },
                         HashSet::new(),
                     )
                 });
@@ -806,6 +821,13 @@ mod tests {
     }
 
     #[test]
+    fn project_label_splits_name_and_path() {
+        assert_eq!(project_label(r"C:\Users\dev\meu-projeto"), ("meu-projeto".into(), Some(r"C:\Users\dev\meu-projeto".into())));
+        assert_eq!(project_label("/home/dev/app/"), ("app".into(), Some("/home/dev/app/".into())));
+        assert_eq!(project_label(&format!("{NO_PATH}scripts")), ("scripts".into(), None));
+    }
+
+    #[test]
     fn incremental_scan_dedup_and_aggregate() {
         let dir = std::env::temp_dir().join(format!("claude-usage-test-{}", std::process::id()));
         let proj = dir.join("projects").join("C--Users-dev-meu-projeto");
@@ -838,6 +860,7 @@ mod tests {
         assert_eq!(st.block.total, 1160);
         assert_eq!(st.active_sessions, 1);
         assert_eq!(st.projects[0].name, "meu-projeto");
+        assert_eq!(st.projects[0].path.as_deref(), Some(r"C:\Users\dev\meu-projeto"));
         assert_eq!(st.models.len(), 2);
         assert_eq!(st.daily.len(), 14);
 

@@ -1,4 +1,4 @@
-import { providerSnapshot } from "../lib/provider";
+import { providerSnapshot, profileKey, selectedProfile } from "../lib/provider";
 import { invoke, listen, openUrl } from "../lib/ipc";
 import { accountInfo, componentStatus, elapsedFraction, extraUsage, incidentStatus, limitWindows, planLabel, projectSession, serviceIssue, weeklyPace } from "../lib/normalize";
 import { ago, compact, duration, esc, int, level, levelIcon, levelLabel, money, pct, when, clock } from "../lib/format";
@@ -6,8 +6,11 @@ import { dailyBars, gauge, heatmap, sparkline, stackBar, tokenLegend } from "../
 import { claudeMark, providerMark } from "../lib/brand";
 import { applyPrefs } from "../lib/prefs";
 import type { LimitWindow, Settings, Snapshot, Totals } from "../lib/types";
+import { mountLostTerminals } from "./lost-terminals";
+import { accountSwitch, codexAccounts, miniUsage, renderAccounts } from "./panel-accounts";
 
 const I = {
+  terminal: `<svg viewBox="0 0 16 16"><rect x="1.8" y="2.8" width="12.4" height="10.4" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M4.5 6l2 2-2 2M8.5 10.2h3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   refresh: `<svg viewBox="0 0 16 16"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   pin: `<svg viewBox="0 0 16 16"><path d="M6 2h4l-.6 4 2.6 2.4V10H4V8.4L6.6 6 6 2zM8 10v4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/></svg>`,
   gear: `<svg viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>`,
@@ -20,12 +23,14 @@ const I = {
   plug: `<svg viewBox="0 0 24 24"><path d="M9 2v5M15 2v5M6 7h12v4a6 6 0 0 1-12 0zM12 17v5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
 };
 
-type Tab = "overview" | "activity" | "models" | "projects";
-const TABS: { id: Tab; label: string }[] = [
+type Tab = "overview" | "activity" | "models" | "projects" | "accounts";
+/** `codexOnly`: a aba só existe enquanto o painel mostra o Codex */
+const TABS: { id: Tab; label: string; codexOnly?: boolean }[] = [
   { id: "overview", label: "Visão geral" },
   { id: "activity", label: "Atividade" },
   { id: "models", label: "Modelos" },
   { id: "projects", label: "Projetos" },
+  { id: "accounts", label: "Contas", codexOnly: true },
 ];
 
 export function mountPanel(root: HTMLElement) {
@@ -38,6 +43,7 @@ export function mountPanel(root: HTMLElement) {
       </div>
       <div class="hd-actions">
         <button class="ib svc-btn" id="btn-svc" hidden aria-expanded="false" aria-controls="svc" title="Instabilidade no serviço: mostrar aviso">${I.status}</button>
+        <button class="ib" id="btn-terminals" title="Ver terminais das IAs" aria-label="Ver terminais das IAs">${I.terminal}</button>
         <button class="ib" id="btn-provider" title="Alternar Claude / Codex (PgUp)" aria-label="Alternar Claude e Codex">⇄</button>
         <button class="ib" id="btn-refresh" title="Atualizar agora (Ctrl+R)">${I.refresh}</button>
         <button class="ib" id="btn-pin" title="Fixar painel (não esconder ao perder o foco)">${I.pin}</button>
@@ -47,9 +53,10 @@ export function mountPanel(root: HTMLElement) {
     </header>
     <div class="acct" id="acct"></div>
     <div class="banner" id="banner" hidden></div>
+    <div class="lost" id="lost" hidden></div>
     <nav class="tabs" role="tablist">
       <div class="tab-ind" id="tab-ind"></div>
-      ${TABS.map((t, i) => `<button class="tab" role="tab" data-tab="${t.id}" aria-selected="${i === 0}">${t.label}</button>`).join("")}
+      ${TABS.map((t, i) => `<button class="tab" role="tab" data-tab="${t.id}" aria-selected="${i === 0}"${t.codexOnly ? " hidden" : ""}>${t.label}</button>`).join("")}
     </nav>
     <main class="body" id="body">
       ${TABS.map((t, i) => `<section class="pane ${i === 0 ? "active" : ""}" data-pane="${t.id}"></section>`).join("")}
@@ -73,9 +80,39 @@ export function mountPanel(root: HTMLElement) {
   let svcOpen = false;
   const isCodex = () => settings?.provider === "codex";
   let settings: Settings | null = null;
+  let codexProfile = 0;
+  window.addEventListener("storage", event => {
+    if (event.key === profileKey && isCodex() && rawSnapshot) render(rawSnapshot);
+  });
+  $("#acct").addEventListener("change", (event) => {
+    const select = event.target;
+    if (!(select instanceof HTMLSelectElement) || select.id !== "codex-profile" || !rawSnapshot) return;
+    selectAccount(Number(select.value));
+    body.scrollTop = 0;
+    $("#codex-profile").focus();
+  });
+
+  function selectAccount(index: number) {
+    if (!rawSnapshot) return;
+    codexProfile = index;
+    localStorage.setItem(profileKey, String(index));
+    render(rawSnapshot);
+  }
 
   // ------------------------------------------------------------ abas
+  let currentTab: Tab = "overview";
+  const visibleTabs = () => TABS.filter((t) => !t.codexOnly || isCodex());
+
+  /** A aba "Contas" entra e sai junto com o Codex. */
+  function syncTabs() {
+    const visible = visibleTabs();
+    $(".tabs").style.setProperty("--tabs", String(visible.length));
+    root.querySelectorAll<HTMLElement>(".tab").forEach((b) => (b.hidden = !visible.some((t) => t.id === b.dataset.tab)));
+    if (!visible.some((t) => t.id === currentTab)) selectTab("overview");
+  }
+
   function selectTab(t: Tab) {
+    currentTab = t;
     const idx = TABS.findIndex((x) => x.id === t);
     root.querySelectorAll<HTMLElement>(".tab").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === t)));
     root.querySelectorAll<HTMLElement>(".pane").forEach((p) => p.classList.toggle("active", p.dataset.pane === t));
@@ -112,6 +149,25 @@ export function mountPanel(root: HTMLElement) {
     invoke("refresh_now");
   };
   $("#btn-provider").addEventListener("click", () => invoke("toggle_provider"));
+  // criar a janela demora: cliques repetidos nesse meio-tempo são ignorados
+  let openingTerminals = false;
+  $("#btn-terminals").addEventListener("click", () => {
+    if (openingTerminals) return;
+    openingTerminals = true;
+    const button = $("#btn-terminals");
+    button.title = "Ver terminais das IAs";
+    invoke("open_monitor").catch((error) => {
+      console.error("Falha ao abrir a janela de terminais:", error);
+      // o banner é reescrito na próxima leitura; o título do botão guarda o erro
+      button.title = `Não foi possível abrir os terminais: ${String(error)}`;
+      const b = $("#banner");
+      b.className = "banner crit";
+      b.innerHTML = `<div><b>Não foi possível abrir os terminais</b>${esc(error)}</div>`;
+      b.hidden = false;
+    }).finally(() => {
+      openingTerminals = false;
+    });
+  });
   $("#btn-refresh").addEventListener("click", refresh);
   $("#btn-close").addEventListener("click", () => invoke("hide_panel"));
   $("#btn-settings").addEventListener("click", () => openSheet(true));
@@ -122,6 +178,7 @@ export function mountPanel(root: HTMLElement) {
   });
   $("#lnk-web").addEventListener("click", () => openUrl(isCodex() ? "https://chatgpt.com/codex/settings/usage" : "https://claude.ai/settings/usage"));
   window.addEventListener("keydown", (e) => {
+    if (projectMenu && handleMenuKey(e)) return;
     if (e.key === "Escape") {
       if ($("#sheet").classList.contains("open")) openSheet(false);
       else invoke("hide_panel");
@@ -130,14 +187,31 @@ export function mountPanel(root: HTMLElement) {
       e.preventDefault();
       refresh();
     }
-    if ((e.ctrlKey || e.metaKey) && /^[1-4]$/.test(e.key)) selectTab(TABS[Number(e.key) - 1].id);
+    const tab = (e.ctrlKey || e.metaKey) && /^[1-5]$/.test(e.key) ? visibleTabs()[Number(e.key) - 1] : undefined;
+    if (tab) selectTab(tab.id);
   });
   body.addEventListener("click", (e) => {
+    const account = (e.target as HTMLElement).closest<HTMLElement>("[data-account]");
+    if (account) return selectAccount(Number(account.dataset.account));
     const a = (e.target as HTMLElement).closest<HTMLElement>("[data-act]");
     if (!a) return;
     if (a.dataset.act === "retry") refresh();
     if (a.dataset.act === "docs") openUrl("https://docs.claude.com/en/docs/claude-code/setup");
+    if (a.dataset.act === "open-project" && a.dataset.path) openProject(a, a.dataset.path, "normal");
   });
+  // botão direito num projeto: escolher como abrir o Claude Code (no Codex só há o modo normal)
+  body.addEventListener("contextmenu", (e) => {
+    const row = (e.target as HTMLElement).closest<HTMLElement>(".prow");
+    const path = row?.querySelector<HTMLElement>(".plink")?.dataset.path;
+    if (!row || !path || isCodex()) return;
+    e.preventDefault();
+    showProjectMenu(row, path, e.clientX, e.clientY);
+  });
+  document.addEventListener("pointerdown", (e) => {
+    if (projectMenu && !projectMenu.contains(e.target as Node)) closeProjectMenu();
+  });
+  body.addEventListener("scroll", closeProjectMenu, { passive: true });
+  window.addEventListener("blur", closeProjectMenu);
   $("#banner").addEventListener("click", (e) => {
     const a = (e.target as HTMLElement).closest<HTMLElement>("[data-act]");
     if (!a) return;
@@ -160,6 +234,90 @@ export function mountPanel(root: HTMLElement) {
     const a = (e.target as HTMLElement).closest<HTMLElement>("[data-url]");
     if (a) openUrl(a.dataset.url!);
   });
+
+  /** Formas de abrir o Claude Code a partir da aba "Projetos" (botão direito). */
+  const OPEN_MODES = [
+    { mode: "normal", label: "Abrir o Claude Code", hint: "claude", done: "Claude Code" },
+    { mode: "chrome", label: "Abrir com o Chrome", hint: "claude --chrome", done: "Claude Code com o Chrome" },
+    { mode: "code-mode", label: "Abrir com code mode", hint: "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1", done: "Claude Code com code mode" },
+  ] as const;
+  type OpenMode = (typeof OPEN_MODES)[number]["mode"];
+
+  let projectMenu: HTMLElement | null = null;
+
+  function closeProjectMenu() {
+    projectMenu?.remove();
+    projectMenu = null;
+  }
+
+  function showProjectMenu(row: HTMLElement, path: string, clientX: number, clientY: number) {
+    closeProjectMenu();
+    tip.classList.remove("show");
+    const menu = document.createElement("div");
+    menu.className = "ctx-menu";
+    menu.setAttribute("role", "menu");
+    for (const o of OPEN_MODES) {
+      const item = document.createElement("button");
+      item.type = "button";
+      item.setAttribute("role", "menuitem");
+      const label = document.createElement("span");
+      label.textContent = o.label;
+      const hint = document.createElement("small");
+      hint.textContent = o.hint;
+      item.append(label, hint);
+      item.addEventListener("click", () => {
+        closeProjectMenu();
+        openProject(row, path, o.mode);
+      });
+      menu.appendChild(item);
+    }
+    panel.appendChild(menu);
+    // posiciona no cursor, sem deixar o menu sair do painel
+    const pr = panel.getBoundingClientRect();
+    const x = Math.max(8, Math.min(pr.width - menu.offsetWidth - 8, clientX - pr.left));
+    const y = Math.max(8, Math.min(pr.height - menu.offsetHeight - 8, clientY - pr.top));
+    menu.style.left = `${x}px`;
+    menu.style.top = `${y}px`;
+    projectMenu = menu;
+    menu.querySelector<HTMLElement>("button")?.focus();
+  }
+
+  /** Teclado no menu aberto: setas navegam, Escape fecha. true = tecla consumida. */
+  function handleMenuKey(e: KeyboardEvent): boolean {
+    if (!projectMenu) return false;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      closeProjectMenu();
+      return true;
+    }
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return false;
+    e.preventDefault();
+    const items = [...projectMenu.querySelectorAll<HTMLElement>("button")];
+    const cur = items.indexOf(document.activeElement as HTMLElement);
+    const next = (cur + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+    items[next]?.focus();
+    return true;
+  }
+
+  /** Abre a CLI num terminal na pasta do projeto; o resultado aparece na própria linha. */
+  function openProject(el: HTMLElement, path: string, mode: OpenMode) {
+    const row = el.closest<HTMLElement>(".prow");
+    if (!row || row.classList.contains("opening")) return;
+    row.querySelector(".pmsg")?.remove();
+    row.classList.add("opening");
+    const say = (text: string, cls: string) => {
+      const m = document.createElement("span");
+      m.className = `pmsg ${cls}`;
+      m.textContent = text;
+      row.appendChild(m);
+      setTimeout(() => m.remove(), 6000);
+    };
+    const what = isCodex() ? "Codex" : OPEN_MODES.find((o) => o.mode === mode)?.done ?? "Claude Code";
+    invoke("open_project", { path, mode, codexProfile: isCodex() ? codexProfile : 0 })
+      .then(() => say(`${what} aberto no terminal`, "ok"))
+      .catch((err: unknown) => say(typeof err === "string" ? err : "Não foi possível abrir o terminal", "err"))
+      .finally(() => row.classList.remove("opening"));
+  }
 
   // ------------------------------------------------------------ render
   function renderAccount(s: Snapshot) {
@@ -189,7 +347,7 @@ export function mountPanel(root: HTMLElement) {
           <span class="chip" title="${esc(s.creds?.rateLimitTier ?? "")}">${I.bolt}${esc(p.plan)}${p.tier ? ` · ${esc(p.tier)}` : ""}</span>
           ${stale}
         </div>
-      </div>`;
+      </div>${isCodex() ? miniUsage(s) + accountSwitch(codexAccounts(rawSnapshot?.codex), codexProfile) : ""}`;
     root.querySelector(".brand-title span")!.textContent = `Uso do ${isCodex() ? "Codex" : "Claude Code"} · ${p.plan}`;
   }
 
@@ -442,11 +600,12 @@ export function mountPanel(root: HTMLElement) {
     if (!L) return emptyLocal();
     if (!L.projects.length) return `<div class="card"><div class="empty">Nenhum projeto com uso nos últimos 7 dias.</div></div>${sourcesNote(s)}`;
     const max = Math.max(...L.projects.map((p) => p.total));
+    const cli = isCodex() ? "Codex" : "Claude Code";
     return `<div class="card" style="--i:0"><h3>Projetos <small>7 dias</small></h3>
       ${L.projects
         .map(
-          (p) => `<div class="prow" data-tip="${esc(`<b>${esc(p.name)}</b><br>${compact(p.total)} tokens · ${int(p.messages)} req.<br>${isCodex() ? "custo não estimado" : `${money(p.cost)} eq. API`}`)}">
-            <b>${esc(p.name)}</b><span class="pv">${compact(p.total)}</span>
+          (p) => `<div class="prow" data-tip="${esc(`<b>${esc(p.name)}</b>${p.path ? `<br>${esc(p.path)}` : ""}<br>${compact(p.total)} tokens · ${int(p.messages)} req.<br>${isCodex() ? "custo não estimado" : `${money(p.cost)} eq. API`}${p.path ? `<br>Clique no nome para abrir o ${cli} nesta pasta${isCodex() ? "" : "<br>Botão direito: abrir com o Chrome ou com code mode"}` : ""}`)}">
+            ${p.path ? `<button type="button" class="plink" data-act="open-project" data-path="${esc(p.path)}" aria-label="${esc(`Abrir o ${cli} em ${p.name}`)}">${esc(p.name)}</button>` : `<b>${esc(p.name)}</b>`}<span class="pv">${compact(p.total)}</span>
             <div class="pbar"><i style="width:${(p.total / max) * 100}%"></i></div>
             <span class="ps">${int(p.messages)} req. · ${int(p.sessions)} ${p.sessions === 1 ? "sessão" : "sessões"} · ${isCodex() ? "custo não estimado" : money(p.cost)} · ${ago(p.lastTs * 1000)}</span>
           </div>`,
@@ -465,7 +624,7 @@ export function mountPanel(root: HTMLElement) {
   }
 
   function emptyLocal() {
-    if (isCodex()) return `<div class="card"><div class="empty">${I.plug}Nenhum log local do Codex encontrado em ~/.codex/sessions (ou CODEX_HOME). Use o Codex para registrar atividade.</div></div>`;
+    if (isCodex()) return `<div class="card"><div class="empty">${I.plug}Nenhum log local do Codex encontrado em ${esc(snap?.local?.roots[0] ?? "~/.codex/sessions")}. Use o Codex para registrar atividade.</div></div>`;
     return `<div class="card"><div class="empty">${I.plug}Nenhum log local do Claude Code encontrado ainda.<br>Os transcripts ficam em <b>~/.claude/projects</b> e aparecem aqui assim que você usar o Claude Code.</div></div>`;
   }
 
@@ -485,7 +644,9 @@ export function mountPanel(root: HTMLElement) {
   function render(s: Snapshot) {
     rawSnapshot = s;
     s = providerSnapshot(s, settings?.provider ?? "claude");
+    codexProfile = selectedProfile(rawSnapshot);
     snap = s;
+    syncTabs();
     const scroll = body.scrollTop;
     renderAccount(s);
     renderBanner(s);
@@ -495,6 +656,7 @@ export function mountPanel(root: HTMLElement) {
       activity: renderActivity(s),
       models: renderModels(s),
       projects: renderProjects(s),
+      accounts: isCodex() ? renderAccounts(codexAccounts(rawSnapshot.codex), codexProfile) : "",
     };
     root.querySelectorAll<HTMLElement>(".pane").forEach((p) => (p.innerHTML = panes[p.dataset.pane as Tab]));
     if (isCodex()) {
@@ -529,6 +691,62 @@ export function mountPanel(root: HTMLElement) {
   const sw = (name: string, on: boolean, inverted = false) =>
     `<button class="sw" role="switch" data-sw="${name}" aria-checked="${inverted ? !on : on}"></button>`;
 
+  // falha ao mudar o menu do botão direito: fica no cartão até a próxima tentativa
+  let menuError = "";
+  // enquanto instala ou remove (pode esperar a autorização do Windows), a chave fica desativada
+  let menuBusy: "" | "Instalando…" | "Removendo…" = "";
+  const menuOn = (st: Settings) => st.contextMenu === "registry" || st.contextMenu === "extension";
+  function menuHint(st: Settings) {
+    if (menuBusy) return menuBusy;
+    if (st.contextMenu === "extension") return "Ligado no primeiro nível do botão direito. Se não aparecer, reinicie o Explorer. Antes de desligar, feche os terminais abertos por este menu.";
+    if (st.contextMenu === "registry") return `Ligado em "Mostrar mais opções" (ou Shift + botão direito)`;
+    if (st.contextMenu === "removal_pending") return "O menu foi removido, mas o certificado (ou o pacote) da extensão continua neste computador";
+    return st.contextMenuExtension
+      ? "Adiciona ao primeiro nível do botão direito: Claude, Claude Code Mode, Claude Chrome e todas as contas do Codex, já na pasta clicada. Instala uma extensão do próprio app e passa a confiar no certificado dela; o Windows pode pedir autorização"
+      : `Adiciona ao botão direito de pastas: Claude, Claude Code Mode, Claude Chrome e todas as contas do Codex, já no diretório clicado. No Windows 11 fica em "Mostrar mais opções" (ou Shift + botão direito)`;
+  }
+  /** Linha extra do cartão: subir para o primeiro nível ou terminar uma remoção. */
+  function menuAction(st: Settings) {
+    const row = (label: string, act: string, text: string) =>
+      `<div class="row"><label>${label}</label><button class="btn" data-act-s="${act}"${menuBusy ? " disabled" : ""}>${text}</button></div>`;
+    if (st.contextMenu === "removal_pending") return row("Remoção pela metade", "finish-removal", "Concluir remoção");
+    if (st.contextMenu !== "registry" || !st.contextMenuExtension) return "";
+    return row(
+      "Primeiro nível do Windows 11<small>Instala a extensão do app e passa a confiar no certificado dela; o Windows pode pedir autorização</small>",
+      "upgrade-menu",
+      "Passar para o primeiro nível",
+    );
+  }
+  /** Só no Windows e quando este executável traz os comandos. */
+  function interceptRow(st: Settings) {
+    if (st.platform !== "windows" || !st.interceptAvailable) return "";
+    const hint = st.interceptFailed
+      ? `<span class="warn-t">Não foi possível mudar os comandos. Desligue e ligue de novo.</span>`
+      : "Os comandos claude e codex digitados em qualquer terminal também aparecem aqui, com histórico. Põe uma pasta do app no início do PATH do seu usuário; vale para os terminais abertos depois de ligar";
+    return `<div class="row"><label>Terminais dentro do app<small>${hint}</small></label>${sw("interceptCommands", st.interceptCommands)}</div>`;
+  }
+  const contextMenuCard = (st: Settings) => st.platform !== "windows" ? "" : `
+        <div class="card">
+          <h3>Botão direito do Windows</h3>
+          <div class="row"><label>Abrir com IA<small>${menuHint(st)}</small></label><button class="sw" role="switch" data-sw="contextMenu" aria-checked="${menuOn(st)}"${menuBusy ? " disabled" : ""}></button></div>
+          ${menuAction(st)}
+          ${menuError ? `<p class="note warn-t" role="alert">${esc(menuError)}</p>` : ""}
+        </div>`;
+
+  async function changeContextMenu(enabled: boolean) {
+    if (menuBusy) return;
+    menuBusy = enabled ? "Instalando…" : "Removendo…";
+    menuError = "";
+    renderSheet();
+    try {
+      settings = await invoke<Settings>("set_context_menu", { enabled });
+    } catch (err) {
+      menuError = String(err);
+    }
+    menuBusy = "";
+    renderSheet();
+  }
+
   /** `keepScroll`: mantém a posição da lista (alterações); abrir a tela começa do topo. */
   function renderSheet(keepScroll = true) {
     const st = settings;
@@ -543,6 +761,7 @@ export function mountPanel(root: HTMLElement) {
         <div class="card"><h3>Claude / Codex</h3>
           <div class="row"><label>Mostrar uso de</label>${seg("provider", st.provider, [["claude", "Claude"], ["codex", "Codex"]])}</div>
           <div class="row"><label>Atalho para alternar<small>${st.providerShortcutFailed ? "Atalho indisponível: escolha outra combinação." : "Clique e pressione a tecla ou combinação desejada. Padrão: PgUp."}</small></label><button class="btn" id="capture-provider-key">${esc(st.providerShortcut.replace("PageUp", "PgUp"))}</button></div>
+          <div class="row"><label>Próxima conta do Codex<small>${st.profileShortcutFailed ? "PgDn indisponível. Verifique os atalhos de outros aplicativos." : "Atalho global enquanto o widget mostra o Codex. Atualiza também o painel."}</small></label><kbd>PgDn</kbd></div>
           <div class="row"><label>Restaurar atalho</label><button class="btn" data-act-s="reset-shortcut">PgUp</button></div>
         </div>
         <div class="card">
@@ -571,8 +790,8 @@ export function mountPanel(root: HTMLElement) {
         <div class="card">
           <h3>Transmissão de tela</h3>
           <div class="row"><label>Aparecer em transmissão de tela<small>${st.hideOnShare
-            ? "Desligado: o widget e o painel não aparecem no Teams, em gravações nem em prints. Você continua vendo normalmente."
-            : "Ligado: quem assiste à sua tela no Teams, em gravações ou prints vê o widget e o painel."}</small></label>${sw("hideOnShare", st.hideOnShare, true)}</div>
+            ? "Desligado: o widget, o painel e os terminais não aparecem no Teams, em gravações nem em prints. Você continua vendo normalmente."
+            : "Ligado: quem assiste à sua tela no Teams, em gravações ou prints vê o widget, o painel e os terminais."}</small></label>${sw("hideOnShare", st.hideOnShare, true)}</div>
         </div>
         <div class="card">
           <h3>Atalho</h3>
@@ -581,6 +800,8 @@ export function mountPanel(root: HTMLElement) {
         <div class="card">
           <h3>Sistema</h3>
           <div class="row"><label>Iniciar com o ${st.platform === "macos" ? "macOS" : "Windows"}</label>${sw("autostart", st.autostart)}</div>
+          <div class="row"><label>Reabrir terminais após queda de luz<small>Anota a cada minuto os terminais do Claude e do Codex abertos e, se o computador desligar sozinho, pergunta se você quer reabri-los na mesma pasta e conversa. Ligue também o início com o ${st.platform === "macos" ? "macOS" : "Windows"}</small></label>${sw("restoreTerminals", st.restoreTerminals)}</div>
+          ${interceptRow(st)}
           <div class="row"><label>Notificações de limite<small>Avisa ao cruzar os limiares (no Fable, sugere trocar de modelo)</small></label>${sw("notifications", st.notifications)}</div>
           <div class="row${st.notifications ? "" : " off"}"><label>Avisos da sessão de 5h<small>"Faltam 15 min para reiniciar" e "sessão reiniciada" — quando a sessão passou do primeiro limiar</small></label>${sw("notifyReset", st.notifyReset)}</div>
           <div class="row"><label>Status do Claude<small>Consulta status.claude.com a cada 5 min e avisa no painel quando houver instabilidade</small></label>${sw("serviceStatus", st.serviceStatus)}</div>
@@ -588,6 +809,7 @@ export function mountPanel(root: HTMLElement) {
           <div class="row"><label>Limiares</label>
             <div class="seg" data-multi="thresholds">${[50, 75, 90, 95].map((t) => `<button data-v="${t}" class="${st.thresholds.includes(t) ? "on" : ""}">${t}%</button>`).join("")}</div></div>
         </div>
+        ${contextMenuCard(st)}
         <div class="card about">
           ${isCodex() ? `<div class="about-logo">${providerMark("codex")}</div><b>Claude + Codex Usage</b> v${esc(s?.appVersion ?? "")}<br>Fonte: ${esc(L?.roots.join(", ") ?? "~/.codex/sessions")}<br>${L ? `${int(L.files)} arquivos · ${int(L.records)} registros` : "Sem registros locais"}` : `
           <div class="about-logo">${claudeMark()}</div>
@@ -639,6 +861,7 @@ export function mountPanel(root: HTMLElement) {
         settings = await invoke<Settings>("set_autostart", { enabled: !settings.autostart });
         return renderSheet();
       }
+      if (name === "contextMenu") return changeContextMenu(!menuOn(settings));
       return saveSettings({ [name]: !settings[name] } as Partial<Settings>);
     }
     if (t.closest("#capture-provider-key")) {
@@ -650,18 +873,23 @@ export function mountPanel(root: HTMLElement) {
         if (ev.key === "Escape") return renderSheet();
         const key = ev.code.startsWith("Key") ? ev.code.slice(3) : ev.code.startsWith("Digit") ? ev.code.slice(5) : ev.code;
         const keys = [...(ev.ctrlKey ? ["Control"] : []), ...(ev.altKey ? ["Alt"] : []), ...(ev.shiftKey ? ["Shift"] : []), ...(ev.metaKey ? ["Super"] : []), key].join("+");
+        if (keys === "PageDown") return renderSheet();
         saveSettings({ providerShortcut: keys });
       };
       window.addEventListener("keydown", capture, true);
       return;
     }
     const act = t.closest<HTMLElement>("[data-act-s]")?.dataset.actS;
+    if (act === "upgrade-menu") return changeContextMenu(true);
+    if (act === "finish-removal") return changeContextMenu(false);
     if (act === "reset-shortcut") return saveSettings({ providerShortcut: "PageUp" });
     if (act === "reset-pos") invoke("reset_widget_position");
     if (act === "quit") invoke("quit_app");
   });
 
   // ------------------------------------------------------------ eventos
+  mountLostTerminals($("#lost"));
+
   function playEnter() {
     panel.classList.remove("animate");
     void panel.offsetWidth;

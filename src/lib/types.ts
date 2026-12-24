@@ -60,6 +60,8 @@ export interface ModelRow {
 
 export interface ProjectRow {
   name: string;
+  /** pasta do projeto; null quando o transcript não registra o cwd */
+  path?: string | null;
   total: number;
   cost: number;
   messages: number;
@@ -121,6 +123,7 @@ export interface ServiceStatus {
 
 export interface Snapshot {
   codex?: Snapshot | null;
+  codexProfiles?: Snapshot[];
   usage?: UsageRaw | null;
   profile?: Record<string, any> | null;
   creds?: Creds | null;
@@ -143,6 +146,7 @@ export interface Settings {
   provider: "claude" | "codex";
   providerShortcut: string;
   providerShortcutFailed?: boolean;
+  profileShortcutFailed?: boolean;
   refreshSecs: number;
   widgetVisible: boolean;
   widgetPos?: [number, number] | null;
@@ -161,11 +165,22 @@ export interface Settings {
   hideFullscreen: boolean;
   hideOnShare: boolean;
   serviceStatus: boolean;
+  /** depois de uma queda de luz, pergunta se deve reabrir os terminais de IA que estavam abertos */
+  restoreTerminals: boolean;
+  /** os comandos `claude` e `codex` abrem em terminais que o app também controla (Windows) */
+  interceptCommands: boolean;
+  /** este executável traz os comandos interceptados */
+  interceptAvailable?: boolean;
+  interceptFailed?: boolean;
   shortcutKeys?: string;
   shortcutFailed?: boolean;
   autostart: boolean;
   pinned: boolean;
   platform: string;
+  /** "Abrir com IA" no botão direito do Windows: o que está ligado */
+  contextMenu?: "off" | "registry" | "extension" | "removal_pending";
+  /** este executável pode instalar a extensão do Windows 11 (primeiro nível do menu) */
+  contextMenuExtension?: boolean;
 }
 
 export interface LimitWindow {
@@ -179,4 +194,62 @@ export interface LimitWindow {
   scoped?: boolean;
   /** detalhe extra (ex.: cota do limite semanal que o modelo pode usar) */
   note?: string;
+}
+
+export type TerminalState = "working" | "waiting" | "idle" | "unknown";
+/** [texto, cor do texto, cor do fundo]; cores 0–15 da paleta do console, -1 = padrão */
+export type ScreenRun = [text: string, fg: number, bg: number];
+export interface TerminalScreen {
+  cols: number;
+  rows: number;
+  /** coluna e linha do cursor; null = escondido */
+  cursor?: [number, number] | null;
+  lines: ScreenRun[][];
+}
+/** o que se digita num terminal (ver `console_input.rs`) */
+export type KeyInput =
+  | { text: string }
+  | { paste: string; bracketed: boolean }
+  | { key: string; ctrl: boolean; alt: boolean; shift: boolean };
+/** terminal que estava aberto quando o computador desligou */
+export interface LostTerminal {
+  provider: "claude" | "codex";
+  account: string | null;
+  project: string;
+  cwd: string;
+  title: string | null;
+  lastActivity: number | null;
+}
+/** resultado de reabrir os terminais perdidos */
+export interface Reopened {
+  opened: number;
+  failures: string[];
+}
+export interface TerminalSession {
+  pid: number;
+  provider: "claude" | "codex";
+  /** "codex", "codex1"…; null no Claude */
+  account: string | null;
+  /** último segmento de cwd */
+  project: string;
+  cwd: string;
+  /** raiz do repositório (ou a própria pasta): igual em terminais do mesmo projeto */
+  root: string;
+  /** assunto da sessão */
+  title: string | null;
+  state: TerminalState;
+  /** ms epoch; só no Claude */
+  stateSince: number | null;
+  /** ms epoch da última resposta da IA; null no Codex e enquanto ela trabalha */
+  answeredAt: number | null;
+  /** ms epoch */
+  startedAt: number | null;
+  /** linha de atividade, ex.: "Working (12s • esc to interrupt)" */
+  activity: string | null;
+  /** null = a tela não pôde ser lida */
+  screen: TerminalScreen | null;
+  /** processo que mantém o terminal: com ele o app mostra o terminal de verdade; null = só espelhado */
+  host: number | null;
+  /** falso = trazido para o app: não tem janela no Windows */
+  hasWindow: boolean;
 }

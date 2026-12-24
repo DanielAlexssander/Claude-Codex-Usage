@@ -1,0 +1,614 @@
+/* Janela "Terminais": sala de controle calma — as telas são as protagonistas. */
+body.view-monitor {
+  background: var(--bg);
+}
+body.view-monitor #app {
+  height: 100%;
+}
+
+.mon {
+  /* cores próprias por provedor: --claude e --accent mudam com o provedor ativo */
+  --mon-claude: #d97757;
+  --mon-codex: #398fe6;
+  --mon-codex-ink: #1b64ad;
+  --mon-amber: #fab219;
+  --mon-mono: "Cascadia Mono", Consolas, "SF Mono", Menlo, monospace;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .mon {
+    --mon-codex-ink: #70baff;
+  }
+}
+:root[data-theme="dark"] .mon {
+  --mon-codex-ink: #70baff;
+}
+.mon [hidden] {
+  display: none !important;
+}
+.mon :focus-visible {
+  outline: 2px solid var(--text-1);
+  outline-offset: 3px;
+}
+
+/* ---------- barra superior ---------- */
+.mon-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 10px 16px;
+  background: var(--surface-1);
+  border-bottom: 1px solid var(--border-strong);
+}
+.mon-bar h1 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+.mon-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.mon-pill,
+.mon-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: transparent;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.mon-pill {
+  padding: 0 6px 0 12px;
+  color: var(--text-2);
+}
+.mon-pill:hover,
+.mon-btn:hover {
+  background: var(--surface-2);
+}
+.mon-pill b {
+  min-width: 22px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  color: var(--text-1);
+  font-size: 12px;
+  font-weight: 650;
+  text-align: center;
+}
+.mon-pill[aria-pressed="true"] {
+  background: var(--text-1);
+  border-color: var(--text-1);
+  color: var(--bg);
+}
+.mon-pill[aria-pressed="true"] b {
+  background: var(--bg);
+}
+.mon-pill i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.mon-pill[data-filter="all"] i {
+  display: none;
+}
+.mon-pill[data-filter="working"] i {
+  background: var(--good);
+}
+.mon-pill[data-filter="waiting"] i {
+  background: var(--mon-amber);
+}
+.mon-pill[data-filter="idle"] i {
+  border: 2px solid var(--text-3);
+}
+/* quem espera o usuário se destaca até na barra */
+.mon-pill[data-filter="waiting"].has:not([aria-pressed="true"]) {
+  border-color: var(--mon-amber);
+  color: var(--text-1);
+}
+.mon-pill[data-filter="waiting"].has b {
+  background: var(--mon-amber);
+  color: #1f201c;
+}
+.mon-stale {
+  color: var(--warning-ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+.mon-btn {
+  padding: 0 14px;
+}
+.mon-btn svg {
+  width: 14px;
+  height: 14px;
+}
+#full {
+  margin-left: auto;
+}
+
+/* janela estreita: a barra continua numa linha só */
+@media (max-width: 860px) {
+  .mon-bar {
+    gap: 8px 10px;
+    padding: 8px 10px;
+  }
+  .mon-bar h1 {
+    font-size: 16px;
+  }
+  .mon-filters {
+    gap: 4px;
+  }
+  .mon-pill,
+  #full {
+    gap: 5px;
+    font-size: 12px;
+  }
+  .mon-pill {
+    padding: 0 4px 0 9px;
+  }
+  .mon-pill b {
+    min-width: 20px;
+    padding: 1px 4px;
+  }
+  #full {
+    padding: 0 10px;
+  }
+}
+
+/* ---------- grade ---------- */
+.mon-main {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+.mon-area {
+  position: absolute;
+  inset: 0;
+  padding: 14px;
+  overflow: hidden;
+}
+.mon-area.scroll {
+  overflow-y: auto;
+}
+.mon-grid {
+  display: grid;
+  /* o número de colunas é fixo: nenhum arredondamento empurra um cartão para outra linha */
+  grid-template-columns: repeat(var(--cols, 1), minmax(0, 1fr));
+  align-content: center;
+  gap: var(--gap, 14px);
+  min-height: 100%;
+}
+.mon-area.scroll .mon-grid {
+  align-content: start;
+}
+.mon-grid > .tc {
+  height: var(--cell-h);
+  cursor: pointer;
+}
+/* a tela é redesenhada a cada leitura: o clique vai para o que fica, e não se perde se o texto
+   trocar entre apertar e soltar o botão */
+.mon-grid .term {
+  pointer-events: none;
+}
+.mon-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 24px;
+  text-align: center;
+}
+.mon-empty b {
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 650;
+}
+.mon-empty p {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 14px;
+}
+
+/* ---------- cartão ---------- */
+.tc {
+  --pc: var(--mon-claude);
+  --pc-ink: var(--serious-ink);
+  --pc-soft: rgba(217, 119, 87, 0.16);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--surface-1);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+.tc[data-provider="codex"] {
+  --pc: var(--mon-codex);
+  --pc-ink: var(--mon-codex-ink);
+  --pc-soft: rgba(57, 143, 230, 0.16);
+}
+.tc-hd {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 52px;
+  flex: none;
+  padding: 0 10px;
+}
+.tc-logo {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: var(--pc-soft);
+  font-size: 9px;
+  overflow: hidden;
+}
+/* o logo do Codex é branco: vai num azulejo cheio nos dois temas */
+.tc[data-provider="codex"] .tc-logo {
+  background: var(--mon-codex);
+  color: #fff;
+}
+.tc-logo .logo {
+  width: 22px;
+  height: 22px;
+}
+.tc-id {
+  flex: 1;
+  min-width: 0;
+}
+.tc-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.tc-name b,
+.tc-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tc-name b {
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.25;
+}
+.tc-acct {
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  color: var(--text-2);
+  font-size: 11px;
+}
+.tc-title {
+  margin: 0;
+  min-height: 1.35em;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.35;
+}
+.tc-status {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+.tc-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 10px 0 8px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.tc-ic svg {
+  width: 13px;
+  height: 13px;
+}
+.tc-since {
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 1.2;
+}
+.tc-since:empty {
+  display: none;
+}
+
+/* trabalhando: traço fino correndo no topo, na cor do provedor */
+.tc[data-state="working"] .tc-state {
+  background: var(--pc-soft);
+  color: var(--pc-ink);
+}
+.tc .spinner {
+  transform-origin: 8px 8px;
+  animation: tc-spin 1.1s linear infinite;
+}
+.tc[data-state="working"]::before,
+.tc[data-state="working"]::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 3px;
+  background: var(--pc);
+}
+.tc[data-state="working"]::before {
+  right: 0;
+  opacity: 0.42;
+}
+.tc[data-state="working"]::after {
+  width: 32%;
+  animation: tc-run 2.2s ease-in-out infinite;
+}
+@keyframes tc-run {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(313%); }
+}
+@keyframes tc-spin {
+  to { transform: rotate(360deg); }
+}
+/* sem movimento, o traço fica inteiro e parado */
+@media (prefers-reduced-motion: reduce) {
+  .tc[data-state="working"]::after {
+    width: 100%;
+  }
+}
+:root[data-motion="reduced"] .tc[data-state="working"]::after {
+  width: 100%;
+}
+
+/* aguardando: o sinal mais forte da tela */
+.tc[data-state="waiting"] {
+  border-color: var(--mon-amber);
+  box-shadow: 0 0 0 3px var(--mon-amber);
+}
+.tc[data-state="waiting"] .tc-hd {
+  background: rgba(250, 178, 25, 0.2);
+}
+.tc[data-state="waiting"] .tc-state {
+  background: var(--mon-amber);
+  color: #1f201c;
+  font-weight: 700;
+}
+
+.tc[data-state="idle"] .tc-state {
+  border-color: var(--border-strong);
+  color: var(--text-2);
+}
+.tc[data-state="unknown"] .tc-state {
+  border: 1px dashed var(--text-3);
+  color: var(--text-2);
+}
+.tc[data-state="idle"] .term {
+  opacity: 0.62;
+}
+
+/* terminou e ainda não foi visto: chama, mas abaixo de quem espera uma resposta */
+.tc[data-done] {
+  border-color: var(--good);
+  animation: tc-done 2.4s ease-in-out infinite;
+}
+.tc[data-done] .tc-hd {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--good) 26%, transparent), color-mix(in srgb, var(--good) 8%, transparent));
+}
+.tc[data-done] .tc-state {
+  border-color: transparent;
+  background: var(--good-ink);
+  color: var(--bg);
+  font-weight: 700;
+}
+.tc[data-done] .term {
+  opacity: 1;
+}
+/* o mascote comemorando ocupa a altura toda do cabeçalho */
+.tc[data-done] .tc-logo:has(.mascot),
+.tc[data-done] .mascot {
+  width: 50px;
+  height: 52px;
+}
+.tc[data-done] .tc-activity {
+  background: color-mix(in srgb, var(--good) 14%, transparent);
+  color: var(--good-ink);
+  font-family: inherit;
+  font-weight: 600;
+}
+@keyframes tc-done {
+  0%, 100% { box-shadow: 0 0 0 1px var(--good); }
+  50% { box-shadow: 0 0 0 3px var(--good), 0 0 22px 2px color-mix(in srgb, var(--good) 45%, transparent); }
+}
+/* sem movimento, o contorno fica parado */
+@media (prefers-reduced-motion: reduce) {
+  .tc[data-done] {
+    animation: none;
+    box-shadow: 0 0 0 2px var(--good);
+  }
+}
+:root[data-motion="reduced"] .tc[data-done] {
+  animation: none;
+  box-shadow: 0 0 0 2px var(--good);
+}
+
+.tc-activity {
+  flex: none;
+  overflow: hidden;
+  padding: 0 12px;
+  color: var(--pc-ink);
+  font-family: var(--mon-mono);
+  font-size: 12px;
+  line-height: 28px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- tela do terminal (escura nos dois temas) ---------- */
+.tc-screen {
+  --term-bg: #121311;
+  --term-fg: #d8d9d1;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  padding: 8px;
+  background: var(--term-bg);
+  color: var(--term-fg);
+}
+.tc-view {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  /* sobra vertical corta em cima: o fim da tela é o que importa */
+  justify-content: flex-end;
+  min-height: 0;
+  overflow: hidden;
+}
+.term,
+.term-probe {
+  font-family: var(--mon-mono);
+  font-variant-ligatures: none;
+  white-space: pre;
+}
+.term {
+  flex: 1 0 auto;
+  margin: 0 auto;
+  /* o mesmo valor de LINE_HEIGHT: linhas de caixa ficam contínuas */
+  line-height: 1.17;
+}
+.term-probe {
+  position: absolute;
+  visibility: hidden;
+  font-size: 100px;
+}
+.term .cell {
+  display: inline-block;
+  width: 1ch;
+  font-style: normal;
+  line-height: 1;
+  text-align: center;
+  vertical-align: baseline;
+}
+.term .wide {
+  width: 2ch;
+}
+.tc-noscreen {
+  margin: auto;
+  max-width: 42ch;
+  color: #b9bab2;
+  font-size: 13px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+/* paleta de 16 cores, na ordem do console do Windows (índice BGR) */
+.term .f0 { color: #6c6e66; }
+.term .f1 { color: #6294dc; }
+.term .f2 { color: #74b572; }
+.term .f3 { color: #52b6b6; }
+.term .f4 { color: #df6b62; }
+.term .f5 { color: #b985c8; }
+.term .f6 { color: #cda552; }
+.term .f7 { color: #c6c7bf; }
+.term .f8 { color: #878980; }
+.term .f9 { color: #8cbaf7; }
+.term .f10 { color: #9ad691; }
+.term .f11 { color: #82d8d6; }
+.term .f12 { color: #f49086; }
+.term .f13 { color: #d9a7e6; }
+.term .f14 { color: #eeca76; }
+.term .f15 { color: #f8f8f3; }
+/* fundos mais contidos, para o texto continuar legível por cima */
+.term .b0 { background: #000; }
+.term .b1 { background: #1f3557; }
+.term .b2 { background: #1c3a22; }
+.term .b3 { background: #173b3d; }
+.term .b4 { background: #48211f; }
+.term .b5 { background: #3c2545; }
+.term .b6 { background: #423412; }
+.term .b7 { background: #c6c7bf; }
+.term .b8 { background: #33352f; }
+.term .b9 { background: #2b5085; }
+.term .b10 { background: #28542f; }
+.term .b11 { background: #245356; }
+.term .b12 { background: #6a2b27; }
+.term .b13 { background: #563564; }
+.term .b14 { background: #5f4a18; }
+.term .b15 { background: #f8f8f3; }
+/* fundo claro (seleção/vídeo invertido) sempre com texto escuro */
+.term .b7,
+.term .b15 {
+  color: #121311;
+}
+
+/* ---------- visão ampliada ---------- */
+.mon-zoom {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 14px 14px;
+  background: var(--bg);
+}
+.zoom-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+.zoom-nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-2);
+  font-size: 13px;
+}
+.zoom-err {
+  flex: 1;
+  min-width: 0;
+  color: var(--critical-ink);
+  font-size: 13px;
+  text-align: right;
+}
+.mon-btn.primary {
+  background: var(--text-1);
+  border-color: var(--text-1);
+  color: var(--bg);
+  font-weight: 600;
+}
+.mon-btn.primary:hover {
+  opacity: 0.88;
+}
+.zoom-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  padding: 3px;
+}
+.zoom-body > .tc {
+  flex: 1;
+  min-height: 0;
+}
