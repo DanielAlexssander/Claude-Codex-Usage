@@ -195,6 +195,8 @@ fn saved_sessions(sessions: Vec<TerminalSession>, rollouts: &mut Rollouts) -> Ve
     let codex = rollouts.conversations(&sessions);
     sessions
         .into_iter()
+        // ainda sem conversa: não há o que retomar
+        .filter(|s| !s.starting)
         .filter_map(|s| {
             let profile = match s.account.as_deref() {
                 None | Some("codex") => 0,
@@ -334,6 +336,7 @@ mod tests {
             state: sessions::TerminalState::Idle,
             state_since: None,
             answered_at: None,
+            starting: false,
             started_at: Some(5),
             activity: None,
             screen: None,

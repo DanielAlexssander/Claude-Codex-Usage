@@ -17,6 +17,8 @@ pub const BETWEEN: Duration = Duration::from_millis(350);
 /// Depois da última tentativa a CLI ainda pode estar gravando a conversa; o terminal também tem este
 /// tempo para fechar.
 const LAST_WAIT: Duration = Duration::from_secs(3);
+/// Um Ctrl+C que chega depois de a CLI sair fica na linha do `cmd` e estraga o primeiro `exit`.
+const EXIT_ATTEMPTS: usize = 2;
 const STEP: Duration = Duration::from_millis(100);
 /// Quantos processos subir a partir da CLI.
 const MAX_ANCESTORS: usize = 8;
@@ -76,11 +78,13 @@ fn leave(terminals: &Terminals, system: &mut System, window: &Around) -> bool {
         if start_time(system, pid) != Some(started) {
             return true;
         }
-        // a falha é esperada quando o console fecha antes da resposta: vale se o processo terminou
-        if let Err(e) = terminals.leave_shell(pid) {
-            diag_log(&format!("fechar a janela do terminal: {e}"));
-        }
-        ended(system, (pid, started))
+        (0..EXIT_ATTEMPTS).any(|_| {
+            // a falha é esperada quando o console fecha antes da resposta: vale se o processo terminou
+            if let Err(e) = terminals.leave_shell(pid) {
+                diag_log(&format!("fechar a janela do terminal: {e}"));
+            }
+            ended(system, (pid, started))
+        })
     })
 }
 

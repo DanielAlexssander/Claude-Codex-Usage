@@ -51,7 +51,7 @@ O painel do Codex mostra nome, e-mail, iniciais e plano no mesmo layout do Claud
 
 ## Janela de terminais
 
-Mostra, lado a lado, todos os **Claude Code** e **Codex** abertos em terminais: a tela de cada um, a pasta, o assunto e se está **trabalhando**, **aguardando você** (um pedido de permissão ou aprovação) ou **parado**. Abra pelo botão de terminal no cabeçalho do painel ou por **Ver terminais das IAs**, no menu da bandeja. A janela abre maximizada; fechá-la não encerra o app.
+Mostra, lado a lado, todos os **Claude Code** e **Codex** abertos em terminais: a tela de cada um, a pasta, o assunto e se está **trabalhando**, **aguardando você** (um pedido de permissão ou aprovação) ou **parado**. Um Claude que ainda faz uma pergunta antes de começar (confiar na pasta, entrar na conta) também aparece, como aguardando você. Abra pelo botão de terminal no cabeçalho do painel ou por **Ver terminais das IAs**, no menu da bandeja. A janela abre maximizada; fechá-la não encerra o app.
 
 - **Ordem:** primeiro os do Claude, depois os do Codex, com os terminais do mesmo projeto (o mesmo repositório) lado a lado e marcados com a mesma cor.
 - **Grade ou Canvas:** o canvas é uma área livre com um grupo para o Claude e outro para o Codex, e linhas entre os terminais do mesmo projeto (animadas enquanto algum deles trabalha). Arraste o fundo para andar, use a roda do mouse para aproximar, arraste cartões ou o título de um grupo para reposicionar. **Ajustar** enquadra tudo; **Organizar** desfaz as posições arrastadas.

@@ -6,7 +6,7 @@ use crate::credentials::claude_config_dirs;
 use crate::hosted;
 use crate::screen_reader::{self, HelperProcess, ScreenReader};
 use crate::screen_rules::{
-    claude_activity, claude_state, claude_status_state, codex_activity, codex_state, codex_title,
+    claude_activity, claude_state, claude_status_state, codex_activity, codex_state, codex_title, shows_options,
 };
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
@@ -15,6 +15,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Instant;
+use terminal_host::locate::opens_interface;
 use terminal_host::protocol::{Status, Viewer, HOST_EXE, HOST_FLAG};
 use sysinfo::{Pid, Process, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
@@ -37,6 +38,9 @@ const CODEX_VALUE_OPTIONS: &[&str] = &[
     "-a", "-C", "-c", "-i", "-m", "-p", "-s", "--add-dir", "--ask-for-approval", "--cd", "--config", "--disable",
     "--enable", "--image", "--local-provider", "--model", "--profile", "--remote", "--sandbox",
 ];
+
+/// Processos do Claude que não são um terminal do usuário, além dos que `opens_interface` conhece.
+const CLAUDE_INTERNAL: &[&str] = &["--ant-search-server", "--bg-pty-host", "daemon"];
 
 /// Variável que liga o code mode do Claude Code.
 const CODE_MODE_VAR: &str = "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE";
@@ -86,6 +90,10 @@ pub struct TerminalSession {
     pub host: Option<u32>,
     /// alguma janela do Windows mostra o terminal (os que têm `host` continuam sem ela)
     pub has_window: bool,
+    /// Claude aberto que ainda não começou uma sessão: está carregando ou espera uma resposta antes disso
+    /// (confiar na pasta, entrar na conta)
+    #[serde(skip)]
+    pub starting: bool,
     /// só para o app (ver `recovery`)
     #[serde(skip)]
     pub resume: Resume,
@@ -148,6 +156,17 @@ fn is_listed_codex(proc: &ProcInfo) -> bool {
     is_codex_name(&proc.name) && !proc.intercepted && !proc.never_ran && is_codex_tui(&proc.args)
 }
 
+/// Um Claude num terminal; os processos auxiliares dele são filhos do próprio Claude.
+fn is_claude_tui(proc: &ProcInfo, parent: Option<&ProcInfo>) -> bool {
+    let args: Vec<OsString> = proc.args.iter().map(OsString::from).collect();
+    is_claude_name(&proc.name)
+        && !proc.intercepted
+        && !proc.never_ran
+        && opens_interface("claude", &args)
+        && !proc.args.iter().any(|a| CLAUDE_INTERNAL.contains(&a.as_str()))
+        && !parent.is_some_and(|p| is_claude_name(&p.name) && !p.intercepted)
+}
+
 /// Conta do Codex: nome da pasta de `CODEX_HOME`, sem o ponto.
 fn codex_account(codex_home: Option<&Path>) -> String {
     codex_home
@@ -158,7 +177,7 @@ fn codex_account(codex_home: Option<&Path>) -> String {
 }
 
 /// `~/.claude/sessions/<pid>.json` (só os campos usados).
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct ClaudeFile {
     pid: u32,
@@ -171,6 +190,10 @@ struct ClaudeFile {
     status_updated_at: Option<i64>,
     session_id: Option<String>,
     updated_at: Option<i64>,
+    /// na sessão em segundo plano: a identificação dela
+    job_id: Option<String>,
+    /// no terminal: a sessão em segundo plano que ele passou a mostrar
+    parked_job_id: Option<String>,
 }
 
 impl ClaudeFile {
@@ -191,7 +214,6 @@ fn read_claude_files(session_dirs: &[PathBuf]) -> Vec<ClaudeFile> {
         .filter(|path| path.extension().is_some_and(|x| x == "json"))
         .filter_map(|path| std::fs::read(path).ok())
         .filter_map(|bytes| serde_json::from_slice::<ClaudeFile>(&bytes).ok())
-        .filter(ClaudeFile::is_interactive)
         .collect()
 }
 
@@ -215,17 +237,34 @@ fn codex_resumed_id(args: &[String]) -> Option<String> {
     args[at + 1..].iter().find(|a| crate::terminal::SessionId::parse(a).is_some()).cloned()
 }
 
-/// `None` se o processo da sessão não existe mais (ou o pid já é de outro processo).
-fn claude_session(file: ClaudeFile, procs: &HashMap<u32, ProcInfo>) -> Option<TerminalSession> {
+/// Depois de um tempo parado, o Claude passa a conversa para uma sessão em segundo plano e o terminal só
+/// a mostra: o arquivo dele para de mudar, e o estado e a conversa são os da outra.
+fn with_parked(file: ClaudeFile, jobs: &HashMap<String, ClaudeFile>) -> ClaudeFile {
+    let job = file.parked_job_id.as_ref().and_then(|id| jobs.get(id));
+    let Some(job) = job.filter(|_| file.status.as_deref() != Some("busy")).cloned() else { return file };
+    ClaudeFile {
+        name: job.name.or(file.name),
+        status: job.status,
+        status_updated_at: job.status_updated_at,
+        session_id: job.session_id.or(file.session_id),
+        updated_at: job.updated_at,
+        ..file
+    }
+}
+
+/// O processo da sessão; `None` se ele não existe mais (ou o pid já é de outro processo).
+fn process_of<'a>(file: &ClaudeFile, procs: &'a HashMap<u32, ProcInfo>) -> Option<&'a ProcInfo> {
     let proc = procs.get(&file.pid)?;
     if !(proc.name.starts_with("claude") || proc.name.starts_with("node")) {
         return None;
     }
     // processo nascido depois da sessão: o arquivo sobrou de outro e o pid foi reaproveitado
     let born = i64::try_from(proc.started_secs).unwrap_or(i64::MAX).saturating_mul(1000);
-    if file.started_at.is_some_and(|started| born > started.saturating_add(START_TOLERANCE_MS)) {
-        return None;
-    }
+    let reused = file.started_at.is_some_and(|started| born > started.saturating_add(START_TOLERANCE_MS));
+    (!reused).then_some(proc)
+}
+
+fn claude_session(file: ClaudeFile, proc: &ProcInfo) -> TerminalSession {
     let resume = Resume {
         session_id: file.session_id,
         chrome: proc.args.iter().any(|a| a == "--chrome"),
@@ -233,7 +272,7 @@ fn claude_session(file: ClaudeFile, procs: &HashMap<u32, ProcInfo>) -> Option<Te
         codex_home: None,
         last_activity: file.updated_at.max(file.status_updated_at).or(file.started_at),
     };
-    Some(TerminalSession {
+    TerminalSession {
         pid: file.pid,
         provider: Provider::Claude,
         account: None,
@@ -250,7 +289,14 @@ fn claude_session(file: ClaudeFile, procs: &HashMap<u32, ProcInfo>) -> Option<Te
         screen: None,
         has_window: true,
         host: None,
-    })
+        starting: false,
+    }
+}
+
+/// O Claude só grava o arquivo de sessão depois das perguntas iniciais: até lá, vale o processo.
+fn starting_claude(pid: u32, proc: &ProcInfo) -> TerminalSession {
+    let resume = Resume { code_mode: proc.code_mode, chrome: proc.args.iter().any(|a| a == "--chrome"), ..Resume::default() };
+    TerminalSession { provider: Provider::Claude, account: None, starting: true, resume, ..codex_session(pid, proc) }
 }
 
 fn codex_session(pid: u32, proc: &ProcInfo) -> TerminalSession {
@@ -276,6 +322,7 @@ fn codex_session(pid: u32, proc: &ProcInfo) -> TerminalSession {
         screen: None,
         has_window: true,
         host: None,
+        starting: false,
     }
 }
 
@@ -320,15 +367,23 @@ fn with_hosts(found: Vec<TerminalSession>, procs: &HashMap<u32, ProcInfo>) -> Ve
 
 /// Sessões abertas (ainda sem tela), em ordem estável.
 fn discover(session_dirs: &[PathBuf], procs: &HashMap<u32, ProcInfo>, own_pid: u32) -> Vec<TerminalSession> {
-    let claude = read_claude_files(session_dirs).into_iter().filter_map(|file| claude_session(file, procs));
+    let parent_of = |pid: u32| real_parent(pid, procs).and_then(|id| procs.get(&id));
+    let files: Vec<(ClaudeFile, &ProcInfo)> =
+        read_claude_files(session_dirs).into_iter().filter_map(|f| process_of(&f, procs).map(|p| (f, p))).collect();
+    let jobs: HashMap<String, ClaudeFile> =
+        files.iter().filter_map(|(file, _)| Some((file.job_id.clone()?, file.clone()))).collect();
+    let started: HashSet<u32> = files.iter().map(|(file, _)| file.pid).collect();
+    let starting = procs
+        .iter()
+        .filter(|(pid, proc)| !started.contains(pid) && is_claude_tui(proc, parent_of(**pid)))
+        .map(|(&pid, proc)| starting_claude(pid, proc));
+    let claude = files.into_iter().filter(|(file, _)| file.is_interactive()).map(|(file, proc)| claude_session(with_parked(file, &jobs), proc));
     let codex = procs
         .iter()
-        .filter(|(&pid, proc)| {
-            let parent = real_parent(pid, procs).and_then(|id| procs.get(&id));
-            is_listed_codex(proc) && !parent.is_some_and(is_listed_codex)
-        })
+        .filter(|(&pid, proc)| is_listed_codex(proc) && !parent_of(pid).is_some_and(is_listed_codex))
         .map(|(&pid, proc)| codex_session(pid, proc));
     let mut found: Vec<TerminalSession> = claude
+        .chain(starting)
         .chain(codex)
         // o que o próprio app abre em segundo plano (renovação do login) não é terminal do usuário
         // (os terminais que ele abre dentro de um host são)
@@ -369,6 +424,7 @@ fn apply_screen(session: TerminalSession, snapshot: Option<ConsoleSnapshot>, was
     let lines = screen.as_ref().map(line_texts);
     let provider = session.provider;
     let state = match provider {
+        Provider::Claude if session.starting && lines.as_deref().is_some_and(shows_options) => TerminalState::Waiting,
         Provider::Claude => lines.as_deref().map_or(session.state, |l| claude_state(session.state, l)),
         Provider::Codex => codex_state(console_title.as_deref(), lines.as_deref(), was_busy),
     };
@@ -465,6 +521,9 @@ fn join(
     was_busy: impl Fn(&TerminalSession) -> bool,
 ) -> (Vec<TerminalSession>, TerminalWindows) {
     let mut by_pid: HashMap<u32, ConsoleSnapshot> = snapshots.into_iter().map(|s| (s.pid, s)).collect();
+    // sem arquivo de sessão, só a tela confirma que o processo é um terminal
+    let has_screen = |pid: u32| by_pid.get(&pid).is_some_and(|r| r.screen.is_some()) || previous.contains_key(&pid);
+    let found: Vec<TerminalSession> = found.into_iter().filter(|s| !s.starting || has_screen(s.pid)).collect();
     let windows = found
         .iter()
         .map(|s| {

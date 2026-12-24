@@ -75,6 +75,22 @@ pub fn claude_status_state(status: Option<&str>) -> TerminalState {
     }
 }
 
+/// Lista de opções para escolher: a marcada com `❯` (ou `>`) e outra alinhada com ela, logo acima ou
+/// abaixo. A caixa em que se digita também começa com o símbolo, mas entre duas bordas.
+pub fn shows_options(lines: &[String]) -> bool {
+    let marked = |line: &str| {
+        let text = line.trim_start().strip_prefix(['❯', '>'])?;
+        let gap = text.len() - text.trim_start().len();
+        (gap > 0 && !text.trim().is_empty()).then(|| line.chars().take_while(|c| c.is_whitespace()).count() + 1 + gap)
+    };
+    let starts_at = |line: &str, column: usize| line.chars().take_while(|c| c.is_whitespace()).count() == column;
+    let shown: Vec<&str> = bottom(lines).collect();
+    shown.windows(2).any(|pair| {
+        let aligned = |option: &str, other: &str| marked(option).is_some_and(|column| starts_at(other, column));
+        aligned(pair[0], pair[1]) || aligned(pair[1], pair[0])
+    })
+}
+
 /// Pedido de permissão do Claude: a pergunta, a opção `1. Yes` e o rodapé `Esc to cancel`.
 fn shows_permission_prompt(lines: &[String]) -> bool {
     any_line(lines, |l| l.contains("Do you want to"))
@@ -233,6 +249,21 @@ mod tests {
         assert_eq!(state("api", &writing, true), TerminalState::Idle, "sem girador, terminou");
         assert_eq!(state("⠼ api", &writing, false), TerminalState::Idle, "carregando os servidores MCP");
         assert_eq!(codex_state(Some("⠼ api"), None, true), TerminalState::Unknown);
+    }
+
+    #[test]
+    fn options_are_a_marked_line_aligned_with_another() {
+        let trust = [" Trust this folder?", "", r" C:\Users\a", "", " ❯ No, exit", "   Yes, I trust this folder"];
+        assert!(shows_options(&lines(&trust)));
+        assert!(shows_options(&lines(&["   No, exit", " > Yes, I trust this folder", "", " Enter to confirm"])));
+        for other in [
+            lines(&["────────", "❯ Try \"fix lint errors\"", "────────", "  ? for shortcuts"]),
+            lines(&["────────", "❯ ", "  texto"]),
+            lines(&["Trust this folder?"]),
+            lines(&[]),
+        ] {
+            assert!(!shows_options(&other), "{other:?}");
+        }
     }
 
     #[test]

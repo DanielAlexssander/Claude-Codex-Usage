@@ -93,7 +93,7 @@ fn reads_only_live_interactive_claude_sessions() {
         (14, proc("claude.exe", 1, 1)),
         (15, proc("claude.exe", 1, 1)),
         (16, proc("notepad.exe", 1, 1)),
-        (17, proc("claude.exe", 1, 1)),
+        (17, ProcInfo { args: args(&["-p"]), ..proc("claude.exe", 1, 1) }),
     ]);
 
     let found = discover(&[dir.0.clone(), dir.0.join("não-existe")], &procs, OWN);
@@ -142,6 +142,77 @@ fn lists_codex_tuis_and_skips_daemons_and_children() {
 }
 
 #[test]
+fn a_parked_terminal_shows_the_state_of_its_background_session() {
+    let dir = TempDir::new("parado");
+    let parked = r#","kind":"interactive","status":"idle","statusUpdatedAt":3000,"sessionId":"velha","parkedJobId":"j1""#;
+    let job = |status: &str| {
+        format!(r#","kind":"bg","status":"{status}","statusUpdatedAt":9000,"sessionId":"nova","updatedAt":9500,"jobId":"j1""#)
+    };
+    dir.write("60.json", &claude_json(60, 2000, parked));
+    dir.write("61.json", &claude_json(61, 2500, &job("busy")));
+    let terminal = proc("claude.exe", 1, 2);
+    let both = HashMap::from([(60, terminal.clone()), (61, proc("claude.exe", 1, 2))]);
+    let read = |procs: &HashMap<u32, ProcInfo>| discover(std::slice::from_ref(&dir.0), procs, OWN);
+
+    let found = read(&both);
+    assert_eq!(found.iter().map(|s| s.pid).collect::<Vec<_>>(), [60], "a de segundo plano não é outro terminal");
+    assert_eq!((found[0].state, found[0].state_since), (TerminalState::Working, Some(9000)));
+    assert_eq!(found[0].resume.session_id.as_deref(), Some("nova"), "é ela que volta depois de uma queda de luz");
+    assert_eq!(found[0].started_at, Some(2000), "continua o mesmo terminal");
+
+    dir.write("61.json", &claude_json(61, 2500, &job("waiting")));
+    assert_eq!(read(&both)[0].state, TerminalState::Waiting);
+    // a sessão em segundo plano acabou: vale o arquivo do terminal
+    let alone = read(&HashMap::from([(60, terminal)]));
+    assert_eq!((alone[0].state, alone[0].resume.session_id.as_deref()), (TerminalState::Idle, Some("velha")));
+}
+
+#[test]
+fn lists_a_claude_that_still_asks_something_before_the_session() {
+    let dir = TempDir::new("confiar");
+    dir.write("50.json", &claude_json(50, 1000, r#","kind":"bg""#));
+    dir.write("51.json", &claude_json(51, 1000, "")); // sobrou de outro processo com o mesmo pid
+    dir.write("52.json", &claude_json(52, 52_000, ""));
+    let claude = |parent, started, argv: &[&str]| ProcInfo {
+        args: args(argv),
+        cwd: Some("/home/a".into()),
+        ..proc("claude.exe", parent, started)
+    };
+    let procs = HashMap::from([
+        (50, claude(1, 1, &[])),                           // em segundo plano
+        (51, claude(1, 51, &["--chrome"])),                // esperando a resposta
+        (52, claude(1, 52, &[])),                          // já com sessão
+        (53, claude(52, 53, &["--ant-search-server"])),    // auxiliar
+        (54, claude(1, 54, &["daemon", "run"])),
+        (55, claude(1, 55, &["-p", "oi"])),
+        (56, claude(1, 56, &["--bg-pty-host", "x"])),
+        (57, ProcInfo { intercepted: true, ..claude(1, 57, &[]) }),
+    ]);
+
+    let found = discover(std::slice::from_ref(&dir.0), &procs, OWN);
+
+    let listed: Vec<_> = found.iter().map(|s| (s.pid, s.starting)).collect();
+    assert_eq!(listed, [(51, true), (52, false)]);
+    let waiting = &found[0];
+    assert_eq!((waiting.provider, waiting.account.as_deref(), waiting.project.as_str()), (Provider::Claude, None, "a"));
+    assert!(waiting.resume.chrome);
+    assert_eq!(waiting.state, TerminalState::Unknown);
+}
+
+#[test]
+fn a_claude_without_a_session_needs_a_screen_and_waits_on_a_question() {
+    let starting = || vec![TerminalSession { starting: true, ..session(Provider::Claude, TerminalState::Unknown) }];
+    let read = |text: &[&str]| join(starting(), vec![snapshot("claude", text)], &HashMap::new(), |_| false).0;
+    assert_eq!(read(&[" Trust this folder?", " ❯ No, exit", "   Yes, I trust this folder"])[0].state, TerminalState::Waiting);
+    assert_eq!(read(&["carregando"])[0].state, TerminalState::Unknown);
+
+    let (sessions, windows) = join(starting(), vec![], &HashMap::new(), |_| false);
+    assert!(sessions.is_empty() && windows.is_empty(), "sem tela pode ser um processo auxiliar");
+    let (sessions, _) = join(starting(), vec![], &HashMap::from([(1, Some(7))]), |_| false);
+    assert_eq!(sessions.len(), 1, "uma leitura que falhou não tira o terminal da lista");
+}
+
+#[test]
 fn skips_processes_started_by_the_app_itself() {
     let dir = TempDir::new("proprio");
     dir.write("31.json", &claude_json(31, 1, ""));
@@ -174,6 +245,7 @@ fn session(provider: Provider, state: TerminalState) -> TerminalSession {
         state,
         state_since: None,
         answered_at: None,
+        starting: false,
         started_at: Some(1),
         activity: None,
         screen: None,
@@ -454,7 +526,7 @@ fn live_list() {
     let statuses = hosted::statuses(&found.iter().filter_map(|s| s.host).collect::<Vec<_>>());
     for s in with_windows(found, &statuses) {
         let answers = s.host.map(|h| statuses.contains_key(&h));
-        println!("== {} {:?} {:?} host={:?} responde={answers:?} janela={}", s.pid, s.provider, s.project, s.host, s.has_window);
+        println!("== {} {:?} {:?} {:?} iniciando={} host={:?} responde={answers:?} janela={}", s.pid, s.provider, s.project, s.state, s.starting, s.host, s.has_window);
     }
 }
 
@@ -476,5 +548,63 @@ fn live_codex_states() {
             }
         }
         std::thread::sleep(std::time::Duration::from_millis(400));
+    }
+}
+
+/// Um Claude de verdade parado na pergunta "Trust this folder?", com e sem passar pelo app, em janelas
+/// que o próprio teste abre. Nada é aceito nem enviado: `CCU_LIVE_APP=<app.exe> CCU_LIVE_BIN=<pasta vazia>
+/// CCU_LIVE_DIR=<pasta pessoal> cargo test live_trust -- --ignored --nocapture`
+#[cfg(windows)]
+#[test]
+#[ignore]
+fn live_trust_question() {
+    use std::os::windows::process::CommandExt;
+    use std::time::Duration;
+    use terminal_host::protocol::{DIRECT_VAR, SESSION_VAR};
+    const MARK: &str = "CCU_LIVE_MARK";
+    crate::intercept::install_files_for_test(&crate::intercept::dir().unwrap());
+    let path = crate::intercept::path_for_terminals().unwrap();
+    let cmd = crate::system_dir::cmd_path();
+    for direct in [false, true] {
+        let mark = format!("{}-{direct}", std::process::id());
+        let mut start = std::process::Command::new(&cmd);
+        start.args(["/C", "start"]).raw_arg("\"teste-ccu\"").arg(&cmd).args(["/K", "claude"]);
+        start.current_dir(std::env::var("CCU_LIVE_DIR").unwrap());
+        start.env("PATH", &path).env_remove(SESSION_VAR).env_remove(DIRECT_VAR).env(MARK, &mark);
+        if direct {
+            start.env(DIRECT_VAR, "1");
+        }
+        start.creation_flags(0x0800_0000).status().unwrap();
+        // só a janela deste teste tem a marca: um terminal do usuário nunca é tocado
+        let ours = |pid: u32| {
+            let mut system = System::new();
+            let details = ProcessRefreshKind::nothing().with_environ(UpdateKind::Always);
+            system.refresh_processes_specifics(ProcessesToUpdate::Some(&[Pid::from_u32(pid)]), true, details);
+            let wanted = format!("{MARK}={mark}");
+            system.process(Pid::from_u32(pid)).is_some_and(|p| p.environ().iter().any(|v| v.to_string_lossy() == wanted))
+        };
+        let terminals = Terminals::default();
+        let begin = Instant::now();
+        let mut last = None;
+        let shown = loop {
+            assert!(begin.elapsed().as_secs() < 25, "não apareceu; último: {last:?}");
+            std::thread::sleep(Duration::from_millis(300));
+            let Some(s) = terminals.read(false).into_iter().find(|s| s.provider == Provider::Claude && ours(s.pid)) else { continue };
+            let now = (s.state, s.starting);
+            if last.replace(now) != Some(now) {
+                println!("{:.1}s {now:?} host={:?} {}", begin.elapsed().as_secs_f32(), s.host, s.project);
+            }
+            if s.state == TerminalState::Waiting {
+                break s;
+            }
+        };
+        for line in line_texts(shown.screen.as_ref().unwrap()).iter().filter(|l| !l.trim().is_empty()) {
+            println!("   |{line}");
+        }
+        assert!(shown.starting);
+        assert_eq!(shown.host.is_some(), !direct);
+        assert_eq!(crate::closing::end(&terminals, shown.pid), Ok(()));
+        assert!(!terminals.read(false).iter().any(|s| s.pid == shown.pid));
+        println!("direto={direct}: encerrado");
     }
 }
