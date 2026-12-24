@@ -206,12 +206,25 @@ impl App {
     }
 }
 
+/// Como administrador o comando não passa pelo app (ver `keeps_terminal`) e não há o que testar aqui. É
+/// o caso do build no GitHub, onde `as_administrator_the_cli_opens_directly` confere essa regra.
+fn as_administrator() -> bool {
+    let elevated = terminal_host::console::is_elevated();
+    if elevated {
+        eprintln!("pulado: rodando como administrador, os comandos abrem direto");
+    }
+    elevated
+}
+
 fn run<T>(work: impl std::future::Future<Output = T>) -> T {
     tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(work)
 }
 
 #[test]
 fn one_terminal_in_two_places() {
+    if as_administrator() {
+        return;
+    }
     let folder = Folder::new("dois");
     let window = Window::open(&folder.0, "claude.exe", &["/Q"], &[]);
     window.wait_for("projeto>");
@@ -255,6 +268,9 @@ fn one_terminal_in_two_places() {
 /// O Codex é um `.cmd`: há um auxiliar entre o host e ele.
 #[test]
 fn a_script_command_ends_from_the_app_and_with_its_window() {
+    if as_administrator() {
+        return;
+    }
     let folder = Folder::new("fim-script");
     for by_window in [false, true] {
         let mut window = Window::open(&folder.0, "codex.exe", &[], &[]);
@@ -276,6 +292,9 @@ fn a_script_command_ends_from_the_app_and_with_its_window() {
 
 #[test]
 fn closing_the_window_ends_the_terminal_everywhere() {
+    if as_administrator() {
+        return;
+    }
     let folder = Folder::new("fechar");
     let mut window = Window::open(&folder.0, "claude.exe", &["/Q"], &[]);
     window.wait_for("projeto>");
@@ -292,6 +311,9 @@ fn closing_the_window_ends_the_terminal_everywhere() {
 
 #[test]
 fn closing_one_of_two_windows_keeps_the_terminal() {
+    if as_administrator() {
+        return;
+    }
     let folder = Folder::new("duas");
     let mut first = Window::open(&folder.0, "claude.exe", &["/Q"], &[]);
     first.wait_for("projeto>");
@@ -341,6 +363,9 @@ fn a_script_command_gets_its_arguments_and_returns_its_code() {
 
 #[test]
 fn ending_from_the_app_closes_the_command_in_the_window() {
+    if as_administrator() {
+        return;
+    }
     let folder = Folder::new("fim");
     let mut window = Window::open(&folder.0, "claude.exe", &["/Q"], &[]);
     window.wait_for("projeto>");
@@ -349,6 +374,25 @@ fn ending_from_the_app_closes_the_command_in_the_window() {
         pipe::end(host, LIMIT).await.unwrap();
     });
     until("fim do comando", || window.child.try_wait().unwrap().is_some(), String::new);
+}
+
+#[test]
+fn as_administrator_the_cli_opens_directly() {
+    if !terminal_host::console::is_elevated() {
+        return;
+    }
+    let folder = Folder::new("admin");
+    let window = Window::open(&folder.0, "codex.exe", &["um"], &[]);
+    window.wait_for("recebido [um]");
+    let kept = run(async {
+        for host in host_pids() {
+            if status(host).await.is_some_and(|s| s.attached.iter().any(|a| Some(a.pid) == window.child.process_id())) {
+                return true;
+            }
+        }
+        false
+    });
+    assert!(!kept, "nenhum host atende esta janela");
 }
 
 #[test]
