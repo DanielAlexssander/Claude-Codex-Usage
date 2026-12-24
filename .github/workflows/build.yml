@@ -45,6 +45,9 @@ jobs:
 
       - name: Testes da extensão do menu
         if: matrix.platform == 'windows-latest'
+        env:
+          # a DLL que vai no app; o lugar da de debug muda com a versão do Cargo
+          CCU_MENU_DLL: ${{ github.workspace }}\src-tauri\shell-ext\dist\claude_codex_menu.dll
         run: cargo test --manifest-path src-tauri/shell-ext/Cargo.toml
 
       - name: Comandos claude e codex interceptados
