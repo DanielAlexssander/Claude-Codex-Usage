@@ -19,6 +19,7 @@ use terminal_host::locate::opens_interface;
 use terminal_host::protocol::{Status, Viewer, HOST_EXE, HOST_FLAG};
 use sysinfo::{Pid, Process, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
+mod background;
 mod transcript;
 
 /// Um Codex aberto há menos que isto pode estar só carregando os servidores MCP.
@@ -109,6 +110,8 @@ pub struct Resume {
     pub codex_home: Option<PathBuf>,
     /// ms epoch
     pub last_activity: Option<i64>,
+    /// id anterior da conversa, quando ela passou para segundo plano e continuou com outro
+    pub replaces: Option<String>,
 }
 
 /// O que interessa de um processo do sistema.
@@ -194,6 +197,9 @@ struct ClaudeFile {
     job_id: Option<String>,
     /// no terminal: a sessão em segundo plano que ele passou a mostrar
     parked_job_id: Option<String>,
+    /// preenchido pelo app (ver `background::with_parked`)
+    #[serde(skip)]
+    replaces: Option<String>,
 }
 
 impl ClaudeFile {
@@ -231,25 +237,16 @@ fn project_root(cwd: &str) -> String {
     root.map_or_else(|| cwd.to_string(), |dir| dir.to_string_lossy().into_owned())
 }
 
+/// Conversa pedida em `claude --resume <id>`.
+fn claude_resumed_id(args: &[String]) -> Option<String> {
+    let pair = args.windows(2).find(|pair| matches!(pair[0].as_str(), "--resume" | "-r"))?;
+    crate::terminal::SessionId::parse(&pair[1]).map(|_| pair[1].clone())
+}
+
 /// Conversa pedida em `codex resume <id>`.
 fn codex_resumed_id(args: &[String]) -> Option<String> {
     let at = args.iter().position(|a| a == "resume")?;
     args[at + 1..].iter().find(|a| crate::terminal::SessionId::parse(a).is_some()).cloned()
-}
-
-/// Depois de um tempo parado, o Claude passa a conversa para uma sessão em segundo plano e o terminal só
-/// a mostra: o arquivo dele para de mudar, e o estado e a conversa são os da outra.
-fn with_parked(file: ClaudeFile, jobs: &HashMap<String, ClaudeFile>) -> ClaudeFile {
-    let job = file.parked_job_id.as_ref().and_then(|id| jobs.get(id));
-    let Some(job) = job.filter(|_| file.status.as_deref() != Some("busy")).cloned() else { return file };
-    ClaudeFile {
-        name: job.name.or(file.name),
-        status: job.status,
-        status_updated_at: job.status_updated_at,
-        session_id: job.session_id.or(file.session_id),
-        updated_at: job.updated_at,
-        ..file
-    }
 }
 
 /// O processo da sessão; `None` se ele não existe mais (ou o pid já é de outro processo).
@@ -271,6 +268,7 @@ fn claude_session(file: ClaudeFile, proc: &ProcInfo) -> TerminalSession {
         code_mode: proc.code_mode,
         codex_home: None,
         last_activity: file.updated_at.max(file.status_updated_at).or(file.started_at),
+        replaces: file.replaces,
     };
     TerminalSession {
         pid: file.pid,
@@ -295,7 +293,13 @@ fn claude_session(file: ClaudeFile, proc: &ProcInfo) -> TerminalSession {
 
 /// O Claude só grava o arquivo de sessão depois das perguntas iniciais: até lá, vale o processo.
 fn starting_claude(pid: u32, proc: &ProcInfo) -> TerminalSession {
-    let resume = Resume { code_mode: proc.code_mode, chrome: proc.args.iter().any(|a| a == "--chrome"), ..Resume::default() };
+    let resume = Resume {
+        // reaberto e ainda perguntando algo: já se sabe qual é a conversa, para não abri-la em dobro
+        session_id: claude_resumed_id(&proc.args),
+        code_mode: proc.code_mode,
+        chrome: proc.args.iter().any(|a| a == "--chrome"),
+        ..Resume::default()
+    };
     TerminalSession { provider: Provider::Claude, account: None, starting: true, resume, ..codex_session(pid, proc) }
 }
 
@@ -376,8 +380,14 @@ fn discover(session_dirs: &[PathBuf], procs: &HashMap<u32, ProcInfo>, own_pid: u
     let starting = procs
         .iter()
         .filter(|(pid, proc)| !started.contains(pid) && is_claude_tui(proc, parent_of(**pid)))
-        .map(|(&pid, proc)| starting_claude(pid, proc));
-    let claude = files.into_iter().filter(|(file, _)| file.is_interactive()).map(|(file, proc)| claude_session(with_parked(file, &jobs), proc));
+        .map(|(&pid, proc)| match background::shown_by(pid, procs, &jobs) {
+            Some(job) => background::attached_session(pid, proc, job),
+            None => starting_claude(pid, proc),
+        });
+    let claude = files
+        .into_iter()
+        .filter(|(file, _)| file.is_interactive())
+        .map(|(file, proc)| claude_session(background::with_parked(file, &jobs), proc));
     let codex = procs
         .iter()
         .filter(|(&pid, proc)| is_listed_codex(proc) && !parent_of(pid).is_some_and(is_listed_codex))

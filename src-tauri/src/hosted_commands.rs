@@ -11,7 +11,7 @@ use terminal_host::protocol::{Request, Size};
 /// O mesmo limite de `console_input`: uma colagem grande cabe.
 const MAX_INPUT: usize = 100_000;
 
-fn from_monitor(window: &WebviewWindow) -> Result<(), String> {
+pub(crate) fn from_monitor(window: &WebviewWindow) -> Result<(), String> {
     if window.label() == monitor::MONITOR { Ok(()) } else { Err("Só a janela dos terminais controla terminais.".into()) }
 }
 

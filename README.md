@@ -63,6 +63,7 @@ Mostra, lado a lado, todos os **Claude Code** e **Codex** abertos em terminais: 
 - **Teclas do app no terminal ampliado:** **F11** tela cheia, **Shift+Esc** volta, **Ctrl+PageUp** e **Ctrl+PageDown** trocam de terminal.
 - **Tela cheia:** botão **Tela cheia** ou **F11**. Com um terminal ampliado, só ele fica na tela.
 - **Filtros:** Todos, Trabalhando, Aguardando você e Parados.
+- **Salvar e Salvos:** **Salvar** guarda o conjunto de terminais abertos, com nome ou só com a data; **Salvar e fechar todos** guarda e fecha, perguntando antes se alguma IA ainda trabalha ou espera você. Em **Salvos**, abra o conjunto inteiro ou um terminal só, quantas vezes quiser, renomeie ou apague. O Claude apaga conversas antigas (depois de 30 dias, por padrão: `cleanupPeriodDays`), e então abrir o salvo avisa que a conversa não existe mais.
 - **Ir para o terminal:** traz a janela do terminal para a frente.
 - **Abas:** cada aba do Windows Terminal aparece como um cartão, mas **Ir para o terminal** não troca de aba. Se o terminal estiver em outra aba, troque na janela.
 
@@ -83,6 +84,7 @@ Para isso o app grava os comandos em `%LOCALAPPDATA%\com.claudeusage.widget\bin`
 
 Enquanto o app está aberto, ele anota a cada minuto quais terminais do Claude Code e do Codex estão abertos. Quando o computador desliga e o app volta a abrir, ele **pergunta se você quer reabri-los**. Com **Sim**, todos voltam na mesma pasta, conta e conversa (`claude --resume`, `codex resume`), com o de atividade mais recente por último, na frente. O modo Chrome e o code mode são mantidos; outras opções de linha de comando, não.
 
+- O conjunto também fica em **Salvos**, na janela de terminais, mesmo respondendo **Não** (são mantidos os 10 automáticos mais recentes; os que você renomear não contam nem saem).
 - Para a pergunta aparecer sozinha, deixe ligados **Reabrir terminais após queda de luz** e **Iniciar com o Windows**, nas configurações. **Não** descarta a lista.
 - Um terminal aberto há menos de um minuto pode não ter sido anotado.
 - Com a opção desligada, ou se você saiu do app antes de desligar, o painel e a janela de terminais mostram a lista com **Reabrir todos** e **Descartar**.
@@ -130,6 +132,7 @@ Se o app já foi apagado: desinstale **Claude + Codex Usage (botão direito)** e
 - Só enquanto a [janela de terminais](#janela-de-terminais) está aberta (e não minimizada), o app lê a tela visível dos terminais do Claude Code e do Codex, e envia ao terminal ampliado o que você digita. O conteúdo das telas e o que é digitado ficam apenas na memória: não vão para disco, log nem rede.
 - Os [terminais dentro do app](#terminais-dentro-do-app) guardam as últimas 10.000 linhas na memória do processo de cada um, até a IA ser encerrada. Só o seu usuário, nesta máquina, consegue se conectar a eles.
 - Para reabrir terminais depois de uma queda de luz, o app lê os arquivos de sessão em `~/.claude/sessions`, a primeira linha dos registros em `CODEX_HOME/sessions`, os argumentos e as variáveis `CODEX_HOME` e `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` dos processos do Claude e do Codex. Guarda em `terminais.json`, na pasta de configurações, só pasta, identificador da conversa, assunto, conta, modo e hora da última atividade.
+- Os terminais salvos ficam em `salvos.json`, na pasta de configurações: só pasta, conta, assunto, modo, identificação da conversa e hora da última atividade de cada terminal, além da data do salvo e do nome que você der, sem conteúdo.
 - A janela de terminais segue a opção **Aparecer em transmissão de tela**: por padrão, não aparece em compartilhamentos, gravações nem prints.
 - Configurações e cache ficam em `%APPDATA%\com.claudeusage.widget` (Windows) ou `~/Library/Application Support/com.claudeusage.widget` (macOS).
 

@@ -1,0 +1,352 @@
+/* Terminais salvos: botões da barra, caixa "Salvar" e lista "Salvos". */
+
+/* ---------- barra ---------- */
+.mon-actions {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.mon-actions > #full {
+  margin-left: 0;
+}
+.mon-actions > .mon-btn[aria-expanded="true"] {
+  background: var(--surface-3);
+}
+#show-saves b {
+  min-width: 22px;
+  margin-right: -7px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  font-size: 12px;
+  font-weight: 650;
+  text-align: center;
+}
+#show-saves[aria-expanded="true"] b {
+  background: var(--surface-1);
+}
+/* a tela cheia vira só o ícone para os botões caberem; o nome continua para o leitor de tela */
+@media (max-width: 1080px) {
+  .mon-actions {
+    gap: 6px;
+  }
+  .mon-actions > .mon-btn {
+    gap: 5px;
+    padding: 0 10px;
+    font-size: 12px;
+  }
+  .mon-actions > #full span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+@media (max-width: 900px) {
+  .mon-actions {
+    gap: 4px;
+  }
+  .mon-actions > .mon-btn {
+    padding: 0 8px;
+  }
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---------- campos ---------- */
+.save-field {
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--text-1);
+  font: inherit;
+  font-size: 13px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* ---------- caixa "Salvar" ---------- */
+.save-box {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 35;
+  width: min(420px, calc(100vw - 24px));
+  max-height: calc(100vh - 110px);
+  overflow-y: auto;
+  padding: 14px 16px 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface-1);
+  box-shadow: var(--shadow);
+  font-size: 13px;
+}
+.mon .save-box:focus-visible,
+.mon .saved:focus-visible {
+  outline: none;
+}
+.save-box h2,
+.saved h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+.save-form,
+.save-busy,
+.save-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.save-form,
+.save-busy {
+  margin-top: 12px;
+}
+.save-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  align-self: flex-start;
+  cursor: pointer;
+}
+.save-check input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.save-hint {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.save-error,
+.saved-error {
+  margin: 0;
+  color: var(--critical-ink);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.save-acts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.save-busy ul {
+  max-height: 140px;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.save-busy li {
+  overflow: hidden;
+  padding: 6px 2px;
+  border-top: 1px solid var(--border);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.save-wait {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.save-wait p {
+  margin: 0;
+  color: var(--text-2);
+}
+
+/* ---------- lista "Salvos" ---------- */
+.saved-back {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  justify-content: flex-end;
+  background: color-mix(in srgb, var(--bg) 62%, transparent);
+}
+.saved {
+  display: flex;
+  flex-direction: column;
+  width: min(520px, 100%);
+  min-height: 0;
+  border-left: 1px solid var(--border-strong);
+  background: var(--surface-1);
+  box-shadow: var(--shadow);
+  animation: saved-in 0.22s var(--ease-out);
+}
+@keyframes saved-in {
+  from { opacity: 0; transform: translateX(24px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .saved {
+    animation: none;
+  }
+}
+:root[data-motion="reduced"] .saved {
+  animation: none;
+}
+.saved header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border-strong);
+}
+.saved-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 16px 16px;
+}
+.saved-empty {
+  padding: 40px 12px;
+  text-align: center;
+}
+.saved-empty b {
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 650;
+}
+.saved-empty p {
+  margin: 6px 0 0;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.saved ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.saved-sets > li {
+  padding: 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+}
+.saved-sets > li + li {
+  margin-top: 10px;
+}
+.saved-head .save-field {
+  height: 36px;
+}
+.saved-toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+.saved-toggle:hover {
+  background: var(--surface-2);
+}
+.saved-toggle i {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border: solid var(--text-3);
+  border-width: 2px 2px 0 0;
+  transform: rotate(45deg);
+  transition: transform 0.18s var(--ease-out);
+}
+.saved-toggle[aria-expanded="true"] i {
+  transform: rotate(135deg);
+}
+.saved-id,
+.saved-terms div {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.saved-id b,
+.saved-id span,
+.saved-terms b,
+.saved-terms span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.saved-id b {
+  font-size: 14px;
+  font-weight: 650;
+}
+.saved-id span,
+.saved-count,
+.saved-terms span {
+  color: var(--text-2);
+  font-size: 12px;
+}
+.saved-count {
+  flex: none;
+}
+.saved-tag {
+  flex: none;
+  padding: 1px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 600;
+}
+.saved-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 6px 2px 23px;
+}
+.saved-terms {
+  margin-top: 8px !important;
+}
+.saved-terms li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 6px 7px 23px;
+  border-top: 1px solid var(--border);
+}
+.saved-terms b {
+  font-size: 13px;
+}
+.saved .btn[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: default;
+}
+.saved .btn.confirm {
+  border-color: var(--critical-ink);
+  background: var(--critical-ink);
+  color: var(--surface-1);
+}
+
+/* o aviso de que deu certo não é um erro */
+.mon-notice.info {
+  border-color: var(--border-strong);
+  color: var(--text-1);
+}

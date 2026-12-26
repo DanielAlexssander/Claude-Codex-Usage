@@ -2,6 +2,7 @@
 // usa dados de demonstração, o que facilita ajustar o visual.
 import type { KeyInput, LostTerminal, Settings, Snapshot, TerminalScreen } from "./types";
 import { mockAttach, mockDetach, mockWrite } from "./mock-live";
+import { mockSaves, type MockTerminals } from "./mock-saves";
 import { mockTerminals } from "./mock-terminals";
 
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -282,6 +283,18 @@ function mockTerminalList() {
   return mockTerminals(q.get("n"), q.get("cols"), q.get("finish")).filter((t) => !mockEnded.has(t.pid));
 }
 
+const mockOpenTerminals: MockTerminals = {
+  open: () => mockTerminalList(),
+  close: (pid) => mockEnded.add(pid),
+  restore: (saved) => {
+    const q = new URLSearchParams(location.search);
+    const closed = mockTerminals(q.get("n"), q.get("cols"), q.get("finish")).find((t) => mockEnded.has(t.pid) && t.cwd === saved.cwd && t.provider === saved.provider);
+    if (closed) mockEnded.delete(closed.pid);
+    // um salvo de demonstração pode apontar para um projeto que não está na lista
+    return saved.project !== "projeto-antigo";
+  },
+};
+
 async function mockInvoke(cmd: string, args?: Record<string, unknown>): Promise<unknown> {
   switch (cmd) {
     case "toggle_provider":
@@ -290,6 +303,13 @@ async function mockInvoke(cmd: string, args?: Record<string, unknown>): Promise<
       return null;
     case "get_terminals":
       return mockTerminalList();
+    case "get_saved_terminals":
+    case "save_terminals":
+    case "save_and_close_terminals":
+    case "reopen_saved_terminals":
+    case "rename_saved_terminals":
+    case "delete_saved_terminals":
+      return mockSaves(cmd, args, mockOpenTerminals);
     case "get_terminal_screen":
       return mockScreen(Number(args?.pid));
     case "type_in_terminal":

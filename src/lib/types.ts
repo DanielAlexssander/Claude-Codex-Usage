@@ -225,6 +225,37 @@ export interface Reopened {
   opened: number;
   failures: string[];
 }
+/** um terminal dentro de um salvo */
+export type SavedTerminal = LostTerminal;
+export interface SavedSet {
+  id: string;
+  /** null: mostra só a data */
+  name: string | null;
+  /** ms epoch */
+  savedAt: number;
+  /** criado sozinho depois de um reinício */
+  automatic: boolean;
+  terminals: SavedTerminal[];
+}
+/** terminal que ficou aberto ou fora do salvo, e por quê */
+export interface KeptTerminal {
+  project: string;
+  reason: string;
+}
+export interface SaveResult {
+  /** null: nada foi salvo nem fechado (ver busy) */
+  saved: SavedSet | null;
+  /** projetos das IAs que ainda trabalham ou esperam resposta; só vem preenchido quando `saved` é null */
+  busy: string[];
+  closed: number;
+  kept: KeptTerminal[];
+}
+/** resultado de abrir um salvo */
+export interface ReopenedSet {
+  opened: number;
+  alreadyOpen: number;
+  failures: string[];
+}
 export interface TerminalSession {
   pid: number;
   provider: "claude" | "codex";

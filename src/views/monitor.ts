@@ -19,6 +19,7 @@ import { mountLostTerminals } from "./lost-terminals";
 import { CANVAS_TEMPLATE, createCanvas } from "./monitor-canvas";
 import { createCard, type Card } from "./monitor-card";
 import { createZoom, ZOOM_TEMPLATE } from "./monitor-zoom";
+import { createSaves, SAVE_BAR_TEMPLATE, SAVED_TEMPLATE, SEE_SAVES_TEMPLATE } from "./saves";
 import { createTerminalMenu, MENU_TEMPLATE } from "./terminal-menu";
 
 const GRID_GAP = 14;
@@ -57,16 +58,20 @@ const TEMPLATE = `
         <button data-mode="canvas" title="Área livre com os grupos e as ligações entre projetos">Canvas</button>
       </div>
       <span class="mon-stale" id="stale" role="status" hidden></span>
-      <button class="mon-btn" id="full" title="Tela cheia (F11)">${ICON_FULL}<span>Tela cheia</span></button>
+      <div class="mon-actions">
+        ${SAVE_BAR_TEMPLATE}
+        <button class="mon-btn" id="full" title="Tela cheia (F11)">${ICON_FULL}<span>Tela cheia</span></button>
+      </div>
     </header>
     <div class="lost" id="lost" hidden></div>
     <main class="mon-main">
       <div class="mon-area" id="area">
         <div class="mon-grid" id="grid"></div>
         ${CANVAS_TEMPLATE}
-        <div class="mon-empty" id="empty" hidden><b></b><p></p></div>
+        <div class="mon-empty" id="empty" hidden><b></b><p></p>${SEE_SAVES_TEMPLATE}</div>
       </div>
       ${ZOOM_TEMPLATE}
+      ${SAVED_TEMPLATE}
     </main>
     <p class="mon-notice" id="notice" role="alert" hidden></p>
     ${MENU_TEMPLATE}
@@ -135,7 +140,13 @@ export function mountMonitor(root: HTMLElement) {
   /** onde os cartões ficam no modo atual */
   const host = () => (mode === "canvas" ? canvas.cards : grid);
   /** ampliado em tela cheia: só o terminal */
-  const showImmersive = () => $(".mon").classList.toggle("immersive", fullscreen && zoom.pid !== null);
+  const showImmersive = () => {
+    const only = fullscreen && zoom.pid !== null;
+    $(".mon").classList.toggle("immersive", only);
+    // a barra some: a caixa e a lista dos salvos fecham junto
+    if (only) saves.close();
+  };
+  const saves = createSaves({ root, sessions: () => sessions, notice });
 
   function saveSeen(next: Seen) {
     const text = JSON.stringify(next);
@@ -144,8 +155,9 @@ export function mountMonitor(root: HTMLElement) {
   }
 
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
-  function notice(text: string) {
+  function notice(text: string, tone: "error" | "info" = "error") {
     clearTimeout(noticeTimer);
+    $("#notice").classList.toggle("info", tone === "info");
     $("#notice").textContent = text;
     $("#notice").hidden = !text;
     if (text) noticeTimer = setTimeout(() => notice(""), NOTICE_MS);
@@ -281,6 +293,7 @@ export function mountMonitor(root: HTMLElement) {
     renderEmpty();
     layout();
     zoom.render();
+    saves.render();
     if (menu.pid !== null && !sessions.some((s) => s.pid === menu.pid)) menu.close();
     if (held && zoom.pid === null && (held.hidden || !held.isConnected)) focusNear(at);
   }

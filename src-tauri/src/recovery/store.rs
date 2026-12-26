@@ -1,6 +1,7 @@
 //! A lista guardada: o que está aberto agora e o que se perdeu no último desligamento.
 
 use crate::sessions::Provider;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -35,7 +36,7 @@ pub struct Saved {
 
 impl Saved {
     /// O mesmo terminal: a mesma conversa ou, sem conversa, a mesma CLI na mesma pasta.
-    fn is_same(&self, other: &Saved) -> bool {
+    pub(super) fn is_same(&self, other: &Saved) -> bool {
         let place = |s: &Saved| (s.provider, s.profile, s.cwd.clone());
         match (&self.session, &other.session) {
             (Some(a), Some(b)) => a == b,
@@ -55,35 +56,53 @@ pub struct Store {
     pub lost: Vec<Saved>,
 }
 
-fn backup(path: &Path) -> PathBuf {
+pub(super) fn backup(path: &Path) -> PathBuf {
     path.with_extension("json.bak")
+}
+
+/// Por que um arquivo guardado não pôde ser usado.
+#[derive(Debug)]
+pub(super) enum ReadError {
+    Missing,
+    /// existe, mas a leitura falhou agora: pode estar inteiro
+    Unreadable(std::io::Error),
+    /// foi lido, mas o conteúdo não presta
+    Broken(serde_json::Error),
+}
+
+pub(super) fn parse_file<T: DeserializeOwned>(file: &Path) -> Result<T, ReadError> {
+    let bytes = std::fs::read(file).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => ReadError::Missing,
+        _ => ReadError::Unreadable(e),
+    })?;
+    serde_json::from_slice(&bytes).map_err(ReadError::Broken)
+}
+
+/// Grava por inteiro no disco antes de trocar o arquivo: a luz pode cair a qualquer momento.
+pub(super) fn write_json<T: Serialize>(value: &T, path: &Path) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let new = path.with_extension("json.novo");
+    let mut file = std::fs::File::create(&new)?;
+    file.write_all(&serde_json::to_vec_pretty(value)?)?;
+    file.sync_all()?;
+    drop(file);
+    match std::fs::rename(path, backup(path)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    std::fs::rename(new, path)
 }
 
 impl Store {
     /// Arquivo ausente ou estragado pela queda de luz: vale a cópia anterior.
     pub fn load(path: &Path) -> Self {
-        [path.to_path_buf(), backup(path)]
-            .iter()
-            .filter_map(|file| std::fs::read(file).ok())
-            .find_map(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default()
+        parse_file(path).or_else(|_| parse_file(&backup(path))).unwrap_or_default()
     }
 
-    /// Grava por inteiro no disco antes de trocar o arquivo: a luz pode cair a qualquer momento.
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let new = path.with_extension("json.novo");
-        let mut file = std::fs::File::create(&new)?;
-        file.write_all(&serde_json::to_vec_pretty(self)?)?;
-        file.sync_all()?;
-        drop(file);
-        match std::fs::rename(path, backup(path)) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
-            _ => {}
-        }
-        std::fs::rename(new, path)
+        write_json(self, path)
     }
 
     /// No início do app. Em outro logon, o que estava aberto passa a perdido; `true` se foi uma
@@ -137,6 +156,15 @@ impl Store {
         // só um: podem existir dois iguais sem conversa
         if let Some(found) = lost.iter_mut().find(|s| *s == saved) {
             found.reopened_at = Some(now);
+        }
+        Store { lost, ..self.clone() }
+    }
+
+    /// Sem um perdido (só um: podem existir dois iguais sem conversa).
+    pub fn without_one(&self, saved: &Saved) -> Self {
+        let mut lost = self.lost.clone();
+        if let Some(at) = lost.iter().position(|s| s == saved) {
+            lost.remove(at);
         }
         Store { lost, ..self.clone() }
     }

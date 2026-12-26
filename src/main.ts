@@ -6,6 +6,7 @@ import "./styles/monitor.css";
 import "./styles/monitor-canvas.css";
 import "./styles/accounts.css";
 import "./styles/monitor-live.css";
+import "./styles/monitor-saves.css";
 import { invoke, listen, isTauri } from "./lib/ipc";
 import { applyPrefs } from "./lib/prefs";
 import type { Settings } from "./lib/types";

@@ -21,6 +21,7 @@ mod presentation;
 mod recover_window;
 mod recovery;
 mod renew;
+mod saves_commands;
 mod screen_reader;
 mod screen_rules;
 mod sessions;
@@ -383,6 +384,10 @@ fn is_dev_autostart_entry() -> bool {
 /// Registro de diagnóstico em `%LOCALAPPDATA%\com.claudeusage.widget\erro.log` (ou equivalente):
 /// o .exe de release não tem console, então falhas na inicialização ficariam invisíveis.
 pub(crate) fn diag_log(msg: &str) {
+    // os testes não escrevem no registro do app instalado
+    if cfg!(test) {
+        return;
+    }
     let Some(dir) = dirs::data_local_dir().map(|d| d.join("com.claudeusage.widget")) else { return };
     let _ = std::fs::create_dir_all(&dir);
     let path = dir.join("erro.log");
@@ -588,6 +593,12 @@ pub fn run() {
             reopen_lost_terminals,
             discard_lost_terminals,
             close_recover,
+            saves_commands::get_saved_terminals,
+            saves_commands::save_terminals,
+            saves_commands::save_and_close_terminals,
+            saves_commands::reopen_saved_terminals,
+            saves_commands::rename_saved_terminals,
+            saves_commands::delete_saved_terminals,
             quit_app
         ])
         .build(tauri::generate_context!());

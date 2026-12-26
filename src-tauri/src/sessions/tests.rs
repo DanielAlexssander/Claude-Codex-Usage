@@ -158,6 +158,7 @@ fn a_parked_terminal_shows_the_state_of_its_background_session() {
     assert_eq!(found.iter().map(|s| s.pid).collect::<Vec<_>>(), [60], "a de segundo plano não é outro terminal");
     assert_eq!((found[0].state, found[0].state_since), (TerminalState::Working, Some(9000)));
     assert_eq!(found[0].resume.session_id.as_deref(), Some("nova"), "é ela que volta depois de uma queda de luz");
+    assert_eq!(found[0].resume.replaces.as_deref(), Some("velha"), "os salvos trocam uma pela outra");
     assert_eq!(found[0].started_at, Some(2000), "continua o mesmo terminal");
 
     dir.write("61.json", &claude_json(61, 2500, &job("waiting")));
@@ -165,6 +166,51 @@ fn a_parked_terminal_shows_the_state_of_its_background_session() {
     // a sessão em segundo plano acabou: vale o arquivo do terminal
     let alone = read(&HashMap::from([(60, terminal)]));
     assert_eq!((alone[0].state, alone[0].resume.session_id.as_deref()), (TerminalState::Idle, Some("velha")));
+    assert_eq!(alone[0].resume.replaces, None);
+}
+
+#[test]
+fn a_terminal_showing_a_background_conversation_is_listed_with_its_data() {
+    let dir = TempDir::new("anexado");
+    let job = r#","kind":"bg","jobId":"638730fb","sessionId":"nova","status":"busy","statusUpdatedAt":9000,"updatedAt":9500,"name":"assunto""#;
+    dir.write("61.json", &claude_json(61, 500, job));
+    let claude = |parent, started, argv: &[&str]| ProcInfo {
+        args: args(argv),
+        cwd: Some("/home/a".into()),
+        ..proc("claude.exe", parent, started)
+    };
+    let procs = HashMap::from([
+        (61, claude(1, 0, &[])), // a sessão em segundo plano
+        // reaberto com `--resume`: quem mostra a conversa é um filho
+        (70, ProcInfo { code_mode: true, ..claude(1, 10, &["--resume", "638730fb-2a55", "--chrome"]) }),
+        (71, claude(70, 11, &["attach", "638730fb"])),
+        (80, claude(1, 20, &["attach", "638730fb"])), // `claude attach` direto
+        (90, claude(1, 30, &["attach", "sumiu"])),    // sem sessão viva
+    ]);
+
+    let found = discover(std::slice::from_ref(&dir.0), &procs, OWN);
+
+    let listed: Vec<_> = found.iter().map(|s| (s.pid, s.starting)).collect();
+    assert_eq!(listed, [(70, false), (80, false), (90, true)]);
+    let shown = &found[0];
+    assert_eq!((shown.state, shown.state_since), (TerminalState::Working, Some(9000)));
+    assert_eq!((shown.title.as_deref(), shown.cwd.as_str()), (Some("assunto"), "/dev/meu-projeto"));
+    assert_eq!(shown.started_at, Some(10_000), "é o processo do terminal");
+    let expected = Resume { session_id: Some("nova".into()), chrome: true, code_mode: true, last_activity: Some(9500), ..Resume::default() };
+    assert_eq!(shown.resume, expected);
+    assert_eq!(found[1].resume.session_id.as_deref(), Some("nova"));
+}
+
+#[test]
+fn a_claude_still_starting_already_tells_which_conversation_it_resumes() {
+    const ID: &str = "638730fb-2a55-4c1e-9d0b-0123456789ab";
+    let claude = |started, argv: &[&str]| ProcInfo { args: args(argv), ..proc("claude.exe", 1, started) };
+    let procs = HashMap::from([(10, claude(1, &["--resume", ID])), (11, claude(2, &["--resume"]))]);
+
+    let found = discover(&[], &procs, OWN);
+
+    let resumed: Vec<_> = found.iter().map(|s| (s.starting, s.resume.session_id.as_deref())).collect();
+    assert_eq!(resumed, [(true, Some(ID)), (true, None)]);
 }
 
 #[test]

@@ -3,19 +3,26 @@
 //! A cada minuto o app anota em `<app_config_dir>/terminais.json` quais sessões do Claude
 //! e do Codex estão abertas: pasta, conversa, conta e modo. Quando ele inicia num logon diferente do
 //! anotado, o que estava aberto se perdeu: pergunta se deve reabrir (se a opção estiver ligada) ou
-//! só oferece um botão. Nada do que está na tela dos terminais é guardado.
+//! só oferece um botão. Nada do que está na tela dos terminais é guardado. O que estava aberto também
+//! vira um conjunto salvo, que não some ao reabrir (ver `saves` e `actions`).
 
+mod actions;
 mod codex;
+mod reopen;
+mod saves;
 mod store;
 
 use crate::sessions::{self, Provider, TerminalSession};
 use crate::state::AppState;
-use crate::terminal::{self, Cli, Mode, Reopen, SessionId};
+use crate::terminal::{Cli, Mode, Reopen, SessionId};
 use crate::{diag_log, recover_window, DEV_BUILD};
-use codex::Rollouts;
+pub use actions::{emit_saved, ReopenedSet, SaveResult, SavedSet};
+use codex::{Conversation, Rollouts};
+use reopen::Recent;
+use saves::{Shelf, DEV_SAVES_FILE, SAVES_FILE};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::Mutex;
 use std::time::Duration;
 use store::{Saved, Store};
@@ -37,7 +44,17 @@ pub struct Recovery {
     store: Mutex<Store>,
     /// o computador desligou com terminais abertos e ainda não se decidiu nada sobre eles
     interrupted: bool,
-    reopening: AtomicBool,
+    /// algo está fechando ou abrindo terminais (ver `actions::Operation`)
+    operating: AtomicBool,
+    shelf: Shelf,
+    /// o que estava aberto antes do reinício, à espera de virar um salvo (ver `keep_automatic`)
+    restart: Mutex<Option<actions::Restart>>,
+    /// `false` na versão de desenvolvimento: não mexe na lista do app de verdade, e os salvos dela ficam à parte
+    persist: bool,
+    /// se a conversa do Claude ainda tem registro; trocado só nos testes
+    transcripts: fn(&Saved) -> bool,
+    /// o que o app abriu há pouco (ver `reopen`)
+    recent: Mutex<Recent>,
 }
 
 /// Um terminal perdido, para a interface.
@@ -72,14 +89,22 @@ fn now_ms() -> i64 {
 
 impl Recovery {
     pub fn new(config_dir: &Path) -> Self {
+        Self::load(config_dir, !DEV_BUILD)
+    }
+
+    fn load(config_dir: &Path, persist: bool) -> Self {
         let path = config_dir.join(FILE);
-        let (store, interrupted) = Store::load(&path).resume_in(&logon_id());
-        Recovery { path, store: Mutex::new(store), interrupted, reopening: AtomicBool::new(false) }
+        let shelf = Shelf::open(config_dir.join(if persist { SAVES_FILE } else { DEV_SAVES_FILE }));
+        let (loaded, logon) = (Store::load(&path), logon_id());
+        let restart = Mutex::new(actions::Restart::of(&loaded, &logon, &path));
+        let (store, interrupted) = loaded.resume_in(&logon);
+        let (store, operating) = (Mutex::new(store), AtomicBool::new(false));
+        let (transcripts, recent) = (has_transcript as fn(&Saved) -> bool, Mutex::default());
+        Recovery { path, store, interrupted, operating, shelf, restart, persist, transcripts, recent }
     }
 
     fn save(&self, store: &Store) {
-        // a versão de desenvolvimento não mexe na lista do app de verdade
-        if DEV_BUILD {
+        if !self.persist {
             return;
         }
         if let Err(e) = store.save(&self.path) {
@@ -120,32 +145,6 @@ impl Recovery {
         *store = Store { clean_exit: true, ..store.clone() };
         self.save(&store);
     }
-
-    /// Reabre os perdidos, do mais parado para o mais recente (que fica na frente). Bloqueia.
-    fn reopen_all(&self) -> Reopened {
-        if self.reopening.swap(true, Ordering::AcqRel) {
-            return Reopened::default();
-        }
-        let queue = self.store.lock().unwrap().queue();
-        let mut result = Reopened::default();
-        for (i, saved) in queue.iter().enumerate() {
-            if i > 0 {
-                std::thread::sleep(STAGGER);
-            }
-            // antes de abrir: se a luz cair de novo no meio, os que ainda não voltaram continuam na lista
-            {
-                let mut store = self.store.lock().unwrap();
-                *store = store.mark_reopened(saved, now_ms());
-                self.save(&store);
-            }
-            match terminal::reopen(&launch(saved)) {
-                Ok(()) => result.opened += 1,
-                Err(e) => result.failures.push(e),
-            }
-        }
-        self.reopening.store(false, Ordering::Release);
-        result
-    }
 }
 
 #[derive(Serialize, Default, Debug)]
@@ -178,44 +177,102 @@ pub fn launch_of(session: TerminalSession) -> Result<Reopen, String> {
     Ok(launch(&saved))
 }
 
-/// `~/.claude/projects/<pasta>/<conversa>.jsonl`
+/// Se a conversa do Claude tem registro. Sem conseguir procurar, não se afirma que ela sumiu.
 fn has_transcript(saved: &Saved) -> bool {
-    let Some(id) = &saved.session else { return false };
-    let file = format!("{id}.jsonl");
-    crate::credentials::claude_config_dirs()
-        .iter()
-        .filter_map(|dir| std::fs::read_dir(dir.join("projects")).ok())
-        .flatten()
-        .filter_map(Result::ok)
-        .any(|project| project.path().join(&file).is_file())
+    transcript_in(&crate::credentials::claude_config_dirs(), saved).unwrap_or_else(|e| {
+        diag_log(&format!("registros do Claude: {e}"));
+        true
+    })
 }
 
-/// As sessões abertas no formato guardado. Ficam de fora as contas do Codex que o app não abre.
+/// Procura `<config>/projects/<pasta>/<conversa>.jsonl`.
+fn transcript_in(config_dirs: &[PathBuf], saved: &Saved) -> std::io::Result<bool> {
+    let Some(id) = &saved.session else { return Ok(false) };
+    let file = format!("{id}.jsonl");
+    let mut failure = None;
+    for dir in config_dirs {
+        match in_projects(&dir.join("projects"), &file) {
+            Ok(true) => return Ok(true),
+            Ok(false) => {}
+            Err(e) => failure = Some(e),
+        }
+    }
+    failure.map_or(Ok(false), Err)
+}
+
+fn in_projects(projects: &Path, file: &str) -> std::io::Result<bool> {
+    let entries = match std::fs::read_dir(projects) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        entries => entries?,
+    };
+    for project in entries {
+        let project = project?.path();
+        if !project.is_file() && project.join(file).try_exists()? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// A sessão no formato guardado, ou o motivo de não dar para guardar.
+fn note(session: &TerminalSession, conversation: Option<&Conversation>) -> Result<Saved, String> {
+    // ainda sem conversa: não há o que retomar
+    if session.starting {
+        return Err("ainda não começou".into());
+    }
+    let profile = match session.account.as_deref() {
+        None | Some("codex") => Some(0),
+        Some(account) => account.strip_prefix("codex").and_then(|n| n.parse().ok()).filter(|n| (1..=3).contains(n)),
+    };
+    let resume = &session.resume;
+    Ok(Saved {
+        provider: session.provider,
+        profile: profile.ok_or("conta do Codex que o app não abre")?,
+        session: conversation.map(|c| c.id.clone()).or_else(|| resume.session_id.clone()),
+        chrome: resume.chrome,
+        code_mode: resume.code_mode,
+        title: session.title.clone(),
+        last_activity: conversation.map(|c| c.modified).or(resume.last_activity).or(session.started_at),
+        cwd: session.cwd.clone(),
+        reopened_at: None,
+    })
+}
+
+/// As sessões abertas no formato guardado, para anotar de minuto em minuto.
 fn saved_sessions(sessions: Vec<TerminalSession>, rollouts: &mut Rollouts) -> Vec<Saved> {
     let codex = rollouts.conversations(&sessions);
+    sessions.iter().filter_map(|s| note(s, codex.get(&s.pid)).ok()).collect()
+}
+
+/// Para salvar a pedido do usuário: cada sessão com o que se guarda dela, ou por que ela fica de fora.
+/// Sem saber ao certo qual é a conversa, o terminal fica: fechado, ela se perderia.
+fn describe(sessions: Vec<TerminalSession>, rollouts: &mut Rollouts) -> Vec<(TerminalSession, Result<Saved, String>)> {
+    let codex = rollouts.certain_conversations(&sessions);
+    let known = |s: &TerminalSession, saved: Saved| {
+        // no Codex, o `resume <id>` sozinho não basta: outra conversa pode ter começado no mesmo terminal
+        let unsure = s.provider == Provider::Codex && !codex.contains_key(&s.pid);
+        match saved.session {
+            Some(_) if !unsure => Ok(saved),
+            _ => Err("a conversa ainda não foi identificada".to_string()),
+        }
+    };
     sessions
         .into_iter()
-        // ainda sem conversa: não há o que retomar
-        .filter(|s| !s.starting)
-        .filter_map(|s| {
-            let profile = match s.account.as_deref() {
-                None | Some("codex") => 0,
-                Some(account) => account.strip_prefix("codex")?.parse().ok().filter(|n| (1..=3).contains(n))?,
-            };
-            let conversation = codex.get(&s.pid);
-            Some(Saved {
-                provider: s.provider,
-                profile,
-                session: conversation.map(|c| c.id.clone()).or(s.resume.session_id),
-                chrome: s.resume.chrome,
-                code_mode: s.resume.code_mode,
-                title: s.title,
-                last_activity: conversation.map(|c| c.modified).or(s.resume.last_activity).or(s.started_at),
-                cwd: s.cwd,
-                reopened_at: None,
-            })
+        .map(|s| {
+            let noted = note(&s, codex.get(&s.pid)).and_then(|saved| known(&s, saved));
+            (s, noted)
         })
         .collect()
+}
+
+/// O que já está aberto, para não abrir em dobro: conta também quem ainda pergunta algo antes de começar,
+/// se já veio com a conversa a continuar.
+fn open_now(sessions: Vec<TerminalSession>, rollouts: &mut Rollouts) -> Vec<Saved> {
+    let resuming = |s: TerminalSession| {
+        let starting = s.starting && s.resume.session_id.is_none();
+        TerminalSession { starting, ..s }
+    };
+    saved_sessions(sessions.into_iter().map(resuming).collect(), rollouts)
 }
 
 pub fn emit(app: &AppHandle) {
@@ -224,12 +281,21 @@ pub fn emit(app: &AppHandle) {
 
 /// Anota as sessões enquanto o app vive e, logo no início, pergunta sobre o que a queda de luz fechou.
 pub fn start(app: AppHandle) {
+    // só aqui o app começou de fato; antes da primeira anotação e de a interface pedir a lista
+    if app.state::<Recovery>().keep_automatic() {
+        emit_saved(&app);
+    }
     std::thread::spawn(move || {
         let recovery = app.state::<Recovery>();
         let (mut system, mut rollouts) = (System::new(), Rollouts::default());
         let mut tick = || {
-            let open = saved_sessions(sessions::open_sessions(&mut system), &mut rollouts);
-            if recovery.observe(open) {
+            let sessions = sessions::open_sessions(&mut system);
+            // de novo, se a gravação do salvo automático tiver falhado
+            let kept = recovery.keep_automatic();
+            if recovery.follow(&sessions) || kept {
+                emit_saved(&app);
+            }
+            if recovery.observe(saved_sessions(sessions, &mut rollouts)) {
                 emit(&app);
             }
         };

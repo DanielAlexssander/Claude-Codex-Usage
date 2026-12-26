@@ -32,6 +32,7 @@ pub struct Rollouts {
     known: HashMap<PathBuf, Option<Meta>>,
 }
 
+#[derive(Clone)]
 struct Rollout {
     home: PathBuf,
     meta: Meta,
@@ -42,14 +43,26 @@ impl Rollouts {
     /// Conversa de cada pid do Codex. Entre sessões da mesma pasta e conta, qual fica com qual não
     /// importa: as mesmas conversas são reabertas nos mesmos lugares.
     pub fn conversations(&mut self, sessions: &[TerminalSession]) -> HashMap<u32, Conversation> {
+        let (codex, rollouts) = self.of_open(sessions);
+        assign(&codex, &rollouts)
+    }
+
+    /// Só as conversas de que se tem certeza, para poder fechar o terminal (ver `certain`).
+    pub fn certain_conversations(&mut self, sessions: &[TerminalSession]) -> HashMap<u32, Conversation> {
+        let (codex, rollouts) = self.of_open(sessions);
+        certain(&codex, &rollouts)
+    }
+
+    /// Os Codex abertos e os registros escritos desde que o primeiro deles começou.
+    fn of_open<'a>(&mut self, sessions: &'a [TerminalSession]) -> (Vec<&'a TerminalSession>, Vec<Rollout>) {
         let codex: Vec<&TerminalSession> = sessions.iter().filter(|s| s.provider == Provider::Codex).collect();
         let Some(oldest) = codex.iter().map(|s| s.started_at.unwrap_or(0)).min() else {
             self.known.clear();
-            return HashMap::new();
+            return (codex, Vec::new());
         };
         let homes: HashSet<PathBuf> = codex.iter().filter_map(|s| home_of(s)).collect();
-        let rollouts: Vec<Rollout> = homes.iter().flat_map(|home| self.recent(home, oldest)).collect();
-        assign(&codex, &rollouts)
+        let rollouts = homes.iter().flat_map(|home| self.recent(home, oldest)).collect();
+        (codex, rollouts)
     }
 
     fn recent(&mut self, home: &Path, since: i64) -> Vec<Rollout> {
@@ -66,6 +79,56 @@ impl Rollouts {
             })
             .collect()
     }
+}
+
+/// Para fechar um terminal é preciso ter certeza da conversa dele. A conta é feita por pasta e conta do Codex.
+fn certain(sessions: &[&TerminalSession], rollouts: &[Rollout]) -> HashMap<u32, Conversation> {
+    // o que alguém recebeu em `resume <id>` não é candidato de outro terminal
+    let told: HashSet<&str> = sessions.iter().filter_map(|s| s.resume.session_id.as_deref()).collect();
+    let mut places: HashMap<(Option<PathBuf>, String), Vec<&TerminalSession>> = HashMap::new();
+    for &session in sessions {
+        places.entry((home_of(session), normalized(&session.cwd))).or_default().push(session);
+    }
+    let in_place = |(home, cwd): &(Option<PathBuf>, String)| -> Vec<Rollout> {
+        let here = |r: &&Rollout| Some(&r.home) == home.as_ref() && normalized(&r.meta.cwd) == *cwd;
+        rollouts.iter().filter(here).cloned().collect()
+    };
+    places.iter().flat_map(|(place, open)| certain_in(open, &in_place(place), &told)).collect()
+}
+
+/// Os terminais de uma pasta. Candidatas são as conversas escritas desde que eles começaram e as ditas em
+/// `resume`: havendo mais candidatas que terminais, alguma foi aberta e fechada, ou um terminal trocou de
+/// conversa, e nenhum é certo. O mesmo se um sem `resume` ficar sem conversa (um pode estar com a do outro).
+fn certain_in(open: &[&TerminalSession], rollouts: &[Rollout], told: &HashSet<&str>) -> HashMap<u32, Conversation> {
+    let started = |s: &TerminalSession| s.started_at.unwrap_or(0);
+    let since = open.iter().map(|s| started(s)).min().unwrap_or(0);
+    let untold = |r: &&Rollout| r.modified >= since && !told.contains(r.meta.id.as_str());
+    let others: Vec<Rollout> = rollouts.iter().filter(untold).cloned().collect();
+    let (resumed, fresh): (Vec<&TerminalSession>, Vec<&TerminalSession>) =
+        open.iter().copied().partition(|s| s.resume.session_id.is_some());
+    let resumed_ids: HashSet<&str> = resumed.iter().filter_map(|s| s.resume.session_id.as_deref()).collect();
+    let other_ids: HashSet<&str> = others.iter().map(|r| r.meta.id.as_str()).collect();
+    if resumed_ids.len() + other_ids.len() > open.len() {
+        return HashMap::new();
+    }
+    let mut found = assign(&fresh, &others);
+    if found.len() < fresh.len() {
+        found.clear();
+    }
+    // `resume` só vale se nenhuma conversa sem dono puder ser deste terminal
+    let owned: HashSet<String> = found.values().map(|c| c.id.clone()).collect();
+    let orphan = |s: &TerminalSession| others.iter().any(|r| r.modified >= started(s) && !owned.contains(&r.meta.id));
+    let sure = resumed.iter().filter(|s| !orphan(s));
+    found.extend(sure.filter_map(|s| Some((s.pid, resumed_conversation(s, rollouts)?))));
+    found
+}
+
+/// A conversa dos args, nunca a de outro registro.
+fn resumed_conversation(session: &TerminalSession, rollouts: &[Rollout]) -> Option<Conversation> {
+    let id = session.resume.session_id.clone()?;
+    let written = rollouts.iter().filter(|r| r.meta.id == id).map(|r| r.modified).max();
+    let modified = written.or(session.resume.last_activity).or(session.started_at).unwrap_or(0);
+    Some(Conversation { id, modified })
 }
 
 fn home_of(session: &TerminalSession) -> Option<PathBuf> {
@@ -179,6 +242,66 @@ mod tests {
         let (a, b) = (session(1, 100, "/h", Some("r")), session(2, 200, "/h", None));
         let found = assign(&[&a, &b], &[rollout("r", "/h", "/dev/App", 300)]);
         assert_eq!((id_of(&found, 1), id_of(&found, 2)), (Some("r"), None));
+    }
+
+    /// Um `CODEX_HOME` de mentira com um registro por conversa, todas em `/dev/App`.
+    fn home_with(name: &str, ids: &[&str]) -> PathBuf {
+        let home = std::env::temp_dir().join(format!("ccu-codex-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(home.join("sessions")).unwrap();
+        for id in ids {
+            let payload = serde_json::json!({ "id": id, "cwd": "/dev/App", "source": "cli", "originator": "codex-tui" });
+            let line = serde_json::json!({ "type": "session_meta", "payload": payload });
+            std::fs::write(home.join("sessions").join(format!("{id}.jsonl")), format!("{line}\n")).unwrap();
+        }
+        home
+    }
+
+    /// O que iria para o salvo de cada terminal aberto `(começou, resume)`, com esses registros na pasta.
+    fn saved_ids(name: &str, open: &[(i64, Option<&str>)], written: &[&str]) -> Vec<Option<String>> {
+        let home = home_with(name, written);
+        let sessions = open.iter().zip(1..).map(|(&(started, resumed), pid)| {
+            session(pid, started, home.to_str().unwrap(), resumed)
+        });
+        let noted = crate::recovery::describe(sessions.collect(), &mut Rollouts::default());
+        std::fs::remove_dir_all(&home).unwrap();
+        noted.into_iter().map(|(_, n)| n.ok().and_then(|s| s.session)).collect()
+    }
+
+    fn some(ids: &[&str]) -> Vec<Option<String>> {
+        ids.iter().map(|id| Some(id.to_string())).collect()
+    }
+
+    #[test]
+    fn one_open_and_another_closed_later_leaves_the_open_one_unidentified() {
+        assert_eq!(saved_ids("fechado", &[(1, None)], &["a", "b"]), [None]);
+        assert_eq!(saved_ids("fechado-resume", &[(1, Some("a"))], &["a", "b"]), [None]);
+        // o que foi dito em `resume` conta mesmo sem registro novo
+        assert_eq!(saved_ids("fechado-parado", &[(1, Some("r"))], &["x"]), [None]);
+    }
+
+    #[test]
+    fn one_open_with_a_single_candidate_is_identified() {
+        assert_eq!(saved_ids("um", &[(1, None)], &["a"]), some(&["a"]));
+        assert_eq!(saved_ids("um-resume", &[(1, Some("a"))], &["a"]), some(&["a"]));
+        assert_eq!(saved_ids("um-parado", &[(1, Some("r"))], &[]), some(&["r"]));
+    }
+
+    #[test]
+    fn two_open_with_two_candidates_are_both_identified() {
+        let mut found = saved_ids("dois", &[(1, None), (2, None)], &["a", "b"]);
+        found.sort();
+        assert_eq!(found, some(&["a", "b"]));
+        // o de `resume` fica com o id dos args, nunca com outro registro
+        assert_eq!(saved_ids("dois-resume", &[(2, Some("r")), (1, None)], &["r", "b"]), some(&["r", "b"]));
+    }
+
+    #[test]
+    fn a_resumed_one_is_doubtful_while_a_candidate_has_no_owner() {
+        // o segundo começou depois do registro: "x" só pode ser do que veio com `resume`
+        let later = i64::MAX;
+        assert_eq!(saved_ids("sem-dono", &[(1, Some("r")), (later, None)], &["x"]), [None, None]);
+        assert_eq!(saved_ids("com-dono", &[(1, Some("r")), (later, None)], &["r"]), [Some("r".into()), None]);
     }
 
     #[test]

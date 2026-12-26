@@ -137,7 +137,7 @@ body.view-monitor #app {
 }
 
 /* janela estreita: a barra continua numa linha só */
-@media (max-width: 860px) {
+@media (max-width: 1080px) {
   .mon-bar {
     gap: 8px 10px;
     padding: 8px 10px;
