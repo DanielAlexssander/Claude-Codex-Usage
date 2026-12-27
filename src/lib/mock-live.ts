@@ -13,11 +13,14 @@ const ansi = (color: number, base: number) => {
   return (color > 7 ? base + 60 : base) + (((bgr & 1) << 2) | (bgr & 2) | ((bgr & 4) >> 2));
 };
 
+/** um link embutido num texto (OSC 8, como o Claude Code manda) e um endereço por extenso */
+const LINKS = "Veja \x1b]8;;https://example.com/embutido\x07a página\x1b]8;;\x07 ou https://example.com/extenso";
+
 function draw(screen: TerminalScreen | null): string {
   const history = Array.from({ length: 80 }, (_, i) => `\x1b[90mlinha ${i + 1} do histórico\x1b[0m`);
   const lines = (screen?.lines ?? []).map((runs) =>
     runs.map(([text, fg, bg]) => `\x1b[0${fg >= 0 ? `;${ansi(fg, 30)}` : ""}${bg >= 0 ? `;${ansi(bg, 40)}` : ""}m${text}`).join("") + "\x1b[0m");
-  return [...history, ...lines, "> "].join("\r\n");
+  return [...history, ...lines, LINKS, "> "].join("\r\n");
 }
 
 const bytes = (text: string) => new TextEncoder().encode(text);

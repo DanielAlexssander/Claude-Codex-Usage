@@ -16,6 +16,7 @@ function load(path) {
 const M = load('src/lib/mascot.ts');
 const E = load('src/lib/terminal-events.ts');
 const K = load('src/lib/terminal-keys.ts');
+const L = load('src/lib/terminal-links.ts');
 
 const screen = (...lines) => ({ cols: 80, rows: 30, lines: lines.map(l => [[l, -1, -1]]) });
 const working = (activity, ...lines) => ({ state: 'working', activity, screen: screen(...lines) });
@@ -114,4 +115,17 @@ test('terminal completo: só as teclas do app, a cópia e a colagem ficam de for
   assert.equal(K.liveKey(key('Enter', { shiftKey: true }), false, 'codex').write, K.SHIFT_ENTER, 'o Codex ignora um \\n');
   assert.equal(K.SHIFT_ENTER, '\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_');
   assert.equal(K.liveKey(key('Escape'), false).write, K.ESCAPE, 'um \\x1b sozinho pode ficar retido no Windows');
+});
+
+test('links do terminal: um clique abre; os outros botões e uma seleção não', () => {
+  assert.equal(L.opensLink({ button: 0 }, false), true);
+  assert.equal(L.opensLink({ button: 0 }, true), false, 'arrastar para copiar o endereço não abre');
+  assert.equal(L.opensLink({ button: 1 }, false), false);
+  assert.equal(L.opensLink({ button: 2 }, false), false);
+});
+
+test('links do terminal: os dois tipos passam pelo app, sem a pergunta do xterm', () => {
+  const live = readFileSync('src/views/monitor-live.ts', 'utf8');
+  assert.match(live, /linkHandler: \{ activate: openLink \}/);
+  assert.match(live, /new WebLinksAddon\(openLink\)/);
 });

@@ -9,6 +9,7 @@ import "@xterm/xterm/css/xterm.css";
 import { attachTerminal, invoke } from "../lib/ipc";
 import { decodeEvent, type TerminalEvent } from "../lib/terminal-events";
 import { createTypist, liveKey } from "../lib/terminal-keys";
+import { opensLink } from "../lib/terminal-links";
 
 const SCROLLBACK = 10_000;
 const FONT_KEY = "monitor.font";
@@ -56,6 +57,8 @@ export function createLive({ pid, provider, onError }: Options): Live {
     cursorBlink: true,
     fontFamily: '"Cascadia Mono", Consolas, "SF Mono", Menlo, monospace',
     fontSize: savedFont(),
+    // links embutidos num texto: sem isto o xterm pergunta com `confirm()` e usa `window.open()`, que falham no app
+    linkHandler: { activate: openLink },
     scrollback: SCROLLBACK,
     theme: THEME,
     windowsPty: { backend: "conpty", buildNumber: 22_621 },
@@ -72,6 +75,10 @@ export function createLive({ pid, provider, onError }: Options): Live {
     console.error(`${what}:`, e);
     onError(String(e));
   };
+
+  function openLink(e: MouseEvent, url: string) {
+    if (opensLink(e, term.hasSelection())) invoke("open_link", { url }).catch(fail("Falha ao abrir o link"));
+  }
 
   // ------------------------------------------------------------ saída
   function show(event: TerminalEvent) {
@@ -162,9 +169,7 @@ export function createLive({ pid, provider, onError }: Options): Live {
     term.loadAddon(fitter);
     term.loadAddon(new Unicode11Addon());
     term.unicode.activeVersion = "11";
-    term.loadAddon(new WebLinksAddon((e, url) => {
-      if (e.ctrlKey) invoke("open_link", { url }).catch(fail("Falha ao abrir o link"));
-    }));
+    term.loadAddon(new WebLinksAddon(openLink));
   }
 
   function useGpu() {

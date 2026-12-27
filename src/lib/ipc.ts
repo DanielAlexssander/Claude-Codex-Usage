@@ -338,6 +338,9 @@ async function mockInvoke(cmd: string, args?: Record<string, unknown>): Promise<
       return (mockFullscreen = !mockFullscreen);
     case "open_beside_terminal":
       throw `Na prévia do navegador não há terminal para abrir (${String(args?.target)}).`;
+    case "open_link":
+      console.info("Abriria o link:", args?.url);
+      return null;
     case "open_terminal_folder":
       throw "Na prévia do navegador não há pasta para abrir.";
     case "end_terminal":
