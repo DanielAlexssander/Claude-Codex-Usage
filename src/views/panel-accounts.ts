@@ -15,15 +15,15 @@ const width = (w: LimitWindow | undefined) => Math.min(100, Math.max(0, w?.utili
 const resetText = (w: LimitWindow) =>
   w.resetsAt ? `reinicia ${when(w.resetsAt)} · em ${duration(w.resetsAt.getTime() - Date.now())}` : "sem reset informado";
 
-/** Uso das duas janelas da conta escolhida, do tamanho do seletor que fica ao lado. */
-export function miniUsage(account: Snapshot | undefined): string {
+/** Uso das duas janelas de uma conta, do tamanho do seletor que fica ao lado no painel. */
+export function miniUsage(account: Snapshot | undefined, label = "Uso da conta selecionada"): string {
   if (!account) return "";
   const row = (key: string, name: string) => {
     const w = windowOf(account, key);
     const title = w ? `${name}: ${pct(w.utilization)} usado · ${resetText(w)}` : `${name}: sem registro`;
     return `<div class="mini-row" title="${esc(title)}"><span>${SHORT[key]}</span><div class="bar l-${level(w?.utilization ?? 0)}"><i style="width:${width(w)}%"></i></div><b>${w ? pct(w.utilization) : "—"}</b></div>`;
   };
-  return `<div class="mini-usage" role="group" aria-label="Uso da conta selecionada">${row("five_hour", "Sessão de 5h")}${row("seven_day", "Semanal")}</div>`;
+  return `<div class="mini-usage" role="group" aria-label="${esc(label)}">${row("five_hour", "Sessão de 5h")}${row("seven_day", "Semanal")}</div>`;
 }
 
 export function accountSwitch(accounts: Snapshot[], selected: number): string {

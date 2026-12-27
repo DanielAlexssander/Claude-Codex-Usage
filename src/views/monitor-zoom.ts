@@ -7,6 +7,7 @@ import { isReloadKey, LINE_HEIGHT, MIN_FONT } from "../lib/terminals";
 import type { KeyInput, TerminalScreen, TerminalSession } from "../lib/types";
 import { createCard, type Card } from "./monitor-card";
 import { createLive, type Live } from "./monitor-live";
+import { createTerminalUsage } from "./terminal-usage";
 
 const MAX_FONT = 30;
 /** abaixo disso é melhor cortar o topo do que encolher para caber a tela toda */
@@ -38,6 +39,7 @@ export const ZOOM_TEMPLATE = `
       <span class="zoom-hint" id="zoom-hint"></span>
       <span class="zoom-err" id="zoom-err" role="alert"></span>
       <button class="mon-btn primary" id="zoom-adopt" hidden></button>
+      <div class="zoom-usage" id="zoom-usage" hidden></div>
       <button class="mon-btn" id="zoom-end" title="${END.hint}"></button>
       <button class="mon-btn" id="zoom-full"></button>
       <button class="mon-btn" id="zoom-go"></button>
@@ -81,6 +83,7 @@ export function createZoom({ root, charRatio, sessions, navigable, canAdopt, onT
   const error = $("#zoom-err");
   const body = $("#zoom-body");
   const input = $<HTMLTextAreaElement>("#zoom-keys");
+  const usage = createTerminalUsage($("#zoom-usage"));
   let pid: number | null = null;
   let card: Card | null = null;
   /** última tela lida só deste terminal; a da lista pode ser mais velha */
@@ -275,8 +278,12 @@ export function createZoom({ root, charRatio, sessions, navigable, canAdopt, onT
   function renderActions() {
     const session = current();
     if (!session) return;
+    usage.show(session);
     const kept = session.host !== null;
-    $("#zoom-hint").textContent = adopting ? HINT_ADOPTING : kept ? HINT_LIVE : HINT_MIRROR;
+    const hintText = adopting ? HINT_ADOPTING : kept ? HINT_LIVE : HINT_MIRROR;
+    $("#zoom-hint").textContent = hintText;
+    // numa janela estreita o texto aparece cortado
+    $("#zoom-hint").title = hintText;
     adopt.show(!kept && canAdopt());
     const idle = session.state === "idle";
     $<HTMLButtonElement>("#zoom-adopt").disabled = !!adopting || !idle;

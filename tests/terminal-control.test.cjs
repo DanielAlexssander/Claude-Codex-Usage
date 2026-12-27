@@ -161,3 +161,24 @@ test('contas: todas aparecem, com o uso escapado e a selecionada marcada', () =>
   assert.equal(A.accountSwitch([main], 0), '');
   assert.equal(A.codexAccounts(null).length, 0);
 });
+
+test('uso no terminal ampliado: é o da conta em que ele roda', () => {
+  const format = load('src/lib/format.ts');
+  const A = load('src/views/panel-accounts.ts', { '../lib/format': format, '../lib/normalize': load('src/lib/normalize.ts', { './format': format }) });
+  const U = load('src/views/terminal-usage.ts', { '../lib/format': format, './panel-accounts': A });
+  const usage = (five, week) => ({ five_hour: { utilization: five, resets_at: null }, seven_day: { utilization: week, resets_at: null } });
+  const snapshot = {
+    usage: usage(11, 21), updatedAt: Date.now(),
+    codex: { usage: usage(12, 22), codexProfiles: [{ usage: usage(13, 23) }, { usage: null }, { usage: usage(15, 25) }] },
+  };
+  const shown = (provider, account) => U.usageHtml(snapshot, { provider, account });
+  assert.match(shown('claude', null), /Claude<.*11%.*21%/s);
+  assert.match(shown('codex', 'codex'), /Codex<.*12%.*22%/s);
+  assert.match(shown('codex', 'codex1'), /Codex 1<.*13%.*23%/s);
+  assert.match(shown('codex', 'codex2'), /Codex 2<.*—.*—/s);
+  assert.match(shown('codex', 'codex3'), /Codex 3<.*15%.*25%/s);
+  // outra pasta em CODEX_HOME: o app não lê o uso dela, e não pode mostrar o de outra conta
+  for (const other of ['codex4', 'trabalho', 'codex10', null]) assert.equal(shown('codex', other), '', String(other));
+  assert.equal(U.usageHtml({ ...snapshot, codex: null }, { provider: 'codex', account: 'codex' }), '');
+  assert.equal(U.usageHtml(null, { provider: 'claude', account: null }), '', 'uso ainda não lido');
+});
