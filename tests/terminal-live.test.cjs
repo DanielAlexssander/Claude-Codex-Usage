@@ -110,6 +110,8 @@ test('terminal completo: só as teclas do app, a cópia e a colagem ficam de for
     assert.equal(K.liveKey(e, false), 'browser', e.key);
   }
   assert.equal(K.liveKey(key('c', { ctrlKey: true }), true), 'browser', 'com seleção, copia');
-  assert.equal(K.liveKey(key('Enter', { shiftKey: true }), false).write, '\n');
+  assert.equal(K.liveKey(key('Enter', { shiftKey: true }), false, 'claude').write, '\n', 'a tecla do Windows enviaria a mensagem');
+  assert.equal(K.liveKey(key('Enter', { shiftKey: true }), false, 'codex').write, K.SHIFT_ENTER, 'o Codex ignora um \\n');
+  assert.equal(K.SHIFT_ENTER, '\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_');
   assert.equal(K.liveKey(key('Escape'), false).write, K.ESCAPE, 'um \\x1b sozinho pode ficar retido no Windows');
 });

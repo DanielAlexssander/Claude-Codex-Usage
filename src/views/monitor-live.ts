@@ -116,7 +116,7 @@ export function createLive({ pid, provider, onError }: Options): Live {
     resizeTimer = setTimeout(() => sendSize(false), RESIZE_MS);
   });
   term.attachCustomKeyEventHandler((e) => {
-    const action = liveKey(e, term.hasSelection());
+    const action = liveKey(e, term.hasSelection(), provider);
     if (typeof action === "object") {
       e.preventDefault();
       if (e.type === "keydown") write(action.write);

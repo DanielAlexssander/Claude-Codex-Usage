@@ -1,5 +1,5 @@
 // Teclado do terminal ampliado: o que vai para o terminal, o que é do app e a fila de envio.
-import type { KeyInput } from "./types";
+import type { KeyInput, TerminalSession } from "./types";
 
 export type AppKey = "fullscreen" | "back" | "previous" | "next";
 export type KeyAction = { app: AppKey } | { send: KeyInput } | null;
@@ -52,14 +52,20 @@ export function keyAction(e: KeyLike, hasSelection: boolean): KeyAction {
  */
 export const ESCAPE = "\x1b[27;1;27;1;0;1_\x1b[27;1;27;0;0;1_";
 
+/** Shift+Enter apertado e solto, no formato de teclas do Windows. */
+export const SHIFT_ENTER = "\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_";
+
+/** Quebra de linha em cada CLI: o Codex ignora um `\n`, e o Claude envia a mensagem com a tecla do Windows. */
+const LINE_BREAK: Record<TerminalSession["provider"], string> = { claude: "\n", codex: SHIFT_ENTER };
+
 /**
  * Teclas do terminal de verdade: "terminal" = o xterm cuida; "browser" = nem o terminal nem a página
  * tratam (cópia, colagem e as teclas do app); `write` = texto a mandar no lugar da tecla.
  */
-export function liveKey(e: KeyLike, hasSelection: boolean): "terminal" | "browser" | { write: string } {
+export function liveKey(e: KeyLike, hasSelection: boolean, provider: TerminalSession["provider"]): "terminal" | "browser" | { write: string } {
   if (e.isComposing) return "terminal";
   if (appKey(e)) return "browser";
-  if (e.key === "Enter" && e.shiftKey && !e.ctrlKey && !e.altKey) return { write: "\n" };
+  if (e.key === "Enter" && e.shiftKey && !e.ctrlKey && !e.altKey) return { write: LINE_BREAK[provider] };
   if (e.key === "Escape" && !e.ctrlKey && !e.altKey) return { write: ESCAPE };
   const letter = e.key.toLowerCase();
   if (e.ctrlKey && !e.altKey && (letter === "v" || (letter === "c" && hasSelection))) return "browser";
