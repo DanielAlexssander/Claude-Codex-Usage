@@ -1,10 +1,12 @@
 // O que o botão direito oferece em cada terminal da janela "Terminais".
 import type { TerminalSession } from "./types";
 
-export type MenuAction = "open" | "seen" | "go" | "adopt" | "folder" | "copy" | "end";
+export type MenuAction = "open" | "seen" | "go" | "adopt" | "new" | "folder" | "copy" | "end";
+/** o que abrir em outro terminal: os mesmos destinos do "Abrir com IA" do Windows (`context_menu.rs`) */
+export type OpenTarget = "claude" | "claude-chrome" | "claude-code" | "codex" | "codex1" | "codex2" | "codex3";
 
-export interface MenuItem {
-  id: MenuAction;
+export interface MenuItem<Id extends string = MenuAction> {
+  id: Id;
   label: string;
   /** explicação ao parar o cursor em cima */
   hint?: string;
@@ -15,6 +17,8 @@ export interface MenuItem {
   danger?: boolean;
   /** começa um grupo novo */
   divider?: boolean;
+  /** em vez de executar, abre estas opções ao lado */
+  submenu?: MenuItem<OpenTarget>[];
 }
 
 type Session = Pick<TerminalSession, "state" | "host" | "hasWindow">;
@@ -30,6 +34,16 @@ export const END = {
   confirm: "Encerrar e fechar?",
   hint: "Encerra a IA e fecha a janela do terminal. A conversa fica salva.",
 };
+
+const OPEN_TARGETS: MenuItem<OpenTarget>[] = [
+  { id: "claude", label: "Claude" },
+  { id: "claude-chrome", label: "Claude Chrome" },
+  { id: "claude-code", label: "Claude Code Mode" },
+  { id: "codex", label: "Codex", divider: true },
+  { id: "codex1", label: "Codex 1" },
+  { id: "codex2", label: "Codex 2" },
+  { id: "codex3", label: "Codex 3" },
+];
 
 /** O terminal que só existe no app ganha uma janela; os outros já têm a deles. */
 export function goToWindow(s: Session): { label: string; hint: string } {
@@ -51,7 +65,8 @@ export function terminalMenu(s: Session, { done, canAdopt }: { done: boolean; ca
     { id: "go", ...goToWindow(s) },
     ...(s.host === null && canAdopt ? [adopt] : []),
     ...(done ? [{ id: "seen", label: "Marcar como visto" } as const] : []),
-    { id: "folder", label: "Abrir a pasta do projeto", divider: true },
+    { id: "new", label: "Abrir outro terminal aqui", submenu: OPEN_TARGETS, divider: true },
+    { id: "folder", label: "Abrir a pasta do projeto" },
     { id: "copy", label: "Copiar o caminho da pasta" },
     { id: "end", ...END, danger: true, divider: true },
   ];

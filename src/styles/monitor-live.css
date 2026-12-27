@@ -194,6 +194,19 @@ body.view-recover #app {
   color: var(--surface-1);
   font-weight: 600;
 }
+.mon .ctx button[aria-expanded="true"] {
+  background: var(--surface-3);
+}
+.ctx-sub {
+  min-width: 184px;
+}
+.ctx svg {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  margin-right: -2px;
+  color: var(--text-3);
+}
 .ctx [aria-disabled="true"] {
   color: var(--text-3);
   cursor: default;

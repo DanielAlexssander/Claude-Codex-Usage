@@ -15,6 +15,9 @@ const CODEX_CONFIRM: &str = "Press enter to confirm";
 const CODEX_ACTION_TITLES: [&str; 2] = ["[ ! ] Action Required", "[ . ] Action Required"];
 /// Símbolos que abrem a linha de andamento do Claude.
 const CLAUDE_SPINNER: &[char] = &['✢', '✳', '✶', '✻', '✽', '·', '*'];
+/// Fim da linha que o Claude deixa ao encerrar o turno com comandos em segundo plano:
+/// `✻ Baked for 52s · 3 shells still running`.
+const CLAUDE_STILL_RUNNING: &str = " still running";
 
 /// Os indicadores giratórios do Codex são caracteres braille.
 fn is_spinner(c: char) -> bool {
@@ -69,7 +72,8 @@ fn asks_in_title(title: Option<&str>) -> bool {
 
 pub fn claude_status_state(status: Option<&str>) -> TerminalState {
     match status {
-        Some("busy") => TerminalState::Working,
+        // "shell": encerrou o turno, mas espera um comando em segundo plano para continuar
+        Some("busy" | "shell") => TerminalState::Working,
         Some("waiting") => TerminalState::Waiting,
         _ => TerminalState::Idle,
     }
@@ -116,7 +120,10 @@ pub fn codex_activity(lines: &[String]) -> Option<String> {
 pub fn claude_activity(lines: &[String]) -> Option<String> {
     bottom(lines).find_map(|line| {
         let text = line.trim_start().strip_prefix(CLAUDE_SPINNER)?.strip_prefix(' ')?.trim();
-        text.contains('…').then(|| text.to_string())
+        if text.contains('…') {
+            return Some(text.to_string());
+        }
+        text.rsplit(" · ").next().filter(|last| last.ends_with(CLAUDE_STILL_RUNNING)).map(str::to_string)
     })
 }
 
@@ -158,6 +165,7 @@ mod tests {
     fn claude_state_comes_from_the_status_and_the_permission_prompt() {
         assert_eq!(claude_status_state(Some("busy")), TerminalState::Working);
         assert_eq!(claude_status_state(Some("waiting")), TerminalState::Waiting);
+        assert_eq!(claude_status_state(Some("shell")), TerminalState::Working, "espera um comando em segundo plano");
         assert_eq!(claude_status_state(Some("idle")), TerminalState::Idle);
         assert_eq!(claude_status_state(Some("outro")), TerminalState::Idle);
         assert_eq!(claude_status_state(None), TerminalState::Idle);
@@ -181,6 +189,23 @@ mod tests {
             assert_eq!(claude_activity(&screen).as_deref(), Some("Forming… (1m 38s · ↓ 7.4k tokens)"), "{symbol}");
         }
         assert_eq!(claude_activity(&lines(&["* item sem reticências", "texto… solto"])), None);
+    }
+
+    #[test]
+    fn activity_shows_the_commands_claude_is_waiting_for() {
+        let footer = ["────────", "> ", "────────", "  ⏵⏵ auto mode on · 3 shells · ↓ to manage"];
+        let screen = |line: &str| lines(&[&["  Volto em um minuto.", line], &footer[..]].concat());
+        for (line, activity) in [
+            ("✻ Sautéed for 52s · done 4:31 AM · 3 shells still running", Some("3 shells still running")),
+            ("✻ Baked for 2s · 1 shell still running", Some("1 shell still running")),
+            ("✻ Sautéed for 52s · done 4:31 AM", None),
+            ("O rodapé mostra · 3 shells still running", None),
+        ] {
+            assert_eq!(claude_activity(&screen(line)).as_deref(), activity, "{line}");
+        }
+        // voltou a trabalhar: vale o andamento, e não a linha do turno anterior
+        let again = lines(&["✻ Baked for 2s · 1 shell still running", "> continue", "* Imagining… (3s)", "> "]);
+        assert_eq!(claude_activity(&again).as_deref(), Some("Imagining… (3s)"));
     }
 
     #[test]

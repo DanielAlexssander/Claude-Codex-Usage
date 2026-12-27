@@ -585,6 +585,7 @@ pub fn run() {
             hosted_commands::detach_terminal,
             hosted_commands::end_terminal,
             hosted_commands::open_terminal_folder,
+            hosted_commands::open_beside_terminal,
             hosted_commands::open_link,
             hosted_commands::adopt_terminal,
             type_in_terminal,

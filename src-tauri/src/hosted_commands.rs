@@ -2,7 +2,7 @@
 
 use crate::hosted::Hosted;
 use crate::sessions::Terminals;
-use crate::{adopt, blocking, closing, monitor};
+use crate::{adopt, blocking, closing, monitor, terminal};
 use std::path::Path;
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager, State, WebviewWindow};
@@ -94,6 +94,13 @@ pub async fn open_terminal_folder(app: AppHandle, window: WebviewWindow, pid: u3
 /// Só pastas: abrir um arquivo o executaria.
 fn folder(cwd: &str) -> Result<String, String> {
     if Path::new(cwd).is_dir() { Ok(cwd.into()) } else { Err(format!("A pasta não existe mais: {cwd}")) }
+}
+
+/// Abre outro terminal na pasta de um da lista. `target`: um destino do menu "Abrir com IA".
+#[tauri::command]
+pub async fn open_beside_terminal(app: AppHandle, window: WebviewWindow, pid: u32, target: String) -> Result<(), String> {
+    from_monitor(&window)?;
+    blocking(move || terminal::open_dir(&target, Path::new(&app.state::<Terminals>().session(pid)?.cwd))).await?
 }
 
 /// Encerra a CLI do terminal e fecha a janela dela.

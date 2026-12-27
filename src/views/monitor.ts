@@ -12,7 +12,7 @@ import {
   type TerminalFilter,
 } from "../lib/terminals";
 import { isDone, markSeen, parseSeen, track, type Seen } from "../lib/terminal-done";
-import { terminalMenu, type MenuAction } from "../lib/terminal-menu";
+import { terminalMenu, type MenuAction, type OpenTarget } from "../lib/terminal-menu";
 import { groupByProject, projectColors, projectKey, sortTerminals } from "../lib/terminal-projects";
 import type { Settings, TerminalSession } from "../lib/types";
 import { mountLostTerminals } from "./lost-terminals";
@@ -136,7 +136,7 @@ export function mountMonitor(root: HTMLElement) {
     card: (pid) => cards.get(pid),
     onOpen: (pid) => zoom.open(pid),
   });
-  const menu = createTerminalMenu($("#ctx"), (action, pid) => void runAction(action, pid));
+  const menu = createTerminalMenu($("#ctx"), (action, pid, target) => void runAction(action, pid, target));
   /** onde os cartões ficam no modo atual */
   const host = () => (mode === "canvas" ? canvas.cards : grid);
   /** ampliado em tela cheia: só o terminal */
@@ -163,7 +163,7 @@ export function mountMonitor(root: HTMLElement) {
     if (text) noticeTimer = setTimeout(() => notice(""), NOTICE_MS);
   }
 
-  async function runAction(action: MenuAction, pid: number) {
+  async function runAction(action: MenuAction, pid: number, target?: OpenTarget) {
     const session = sessions.find((s) => s.pid === pid);
     if (!session) return notice("Esse terminal já foi fechado.");
     const actions: Record<MenuAction, () => unknown> = {
@@ -174,6 +174,7 @@ export function mountMonitor(root: HTMLElement) {
         render();
       },
       go: () => invoke("focus_terminal", { pid }),
+      new: () => invoke("open_beside_terminal", { pid, target }),
       folder: () => invoke("open_terminal_folder", { pid }),
       copy: () => navigator.clipboard.writeText(session.cwd),
       end: () => invoke("end_terminal", { pid }),
