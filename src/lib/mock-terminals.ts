@@ -114,6 +114,19 @@ const claudeIdle = (cwd: string) =>
     ...claudePrompt('Try "how does the build work?"'),
   ]);
 
+const claudeLimited = (cwd: string) =>
+  screen([
+    ...claudeHead(cwd),
+    [t("> ", DIM), t("Pagine a lista de pedidos")],
+    "",
+    tool("Read", "src/pedidos/lista.ts"),
+    result("Read 128 lines"),
+    "",
+    [t("  ⎿  ", DIM), t("You've hit your 5-hour limit · resets 6pm", RED)],
+    "",
+    ...claudePrompt(""),
+  ]);
+
 const codexHead = (cwd: string): Line[] => [
   [t("╭───────────────────────────────────────────────╮", DIM)],
   [t("│ ", DIM), t(">_ ", DIM), t("OpenAI Codex", WHITE), t(" (v0.58.0)".padEnd(30), DIM), t(" │", DIM)],
@@ -167,6 +180,14 @@ const codexIdle = (cwd: string) =>
     ...codexPrompt("Summarize recent commits", 64),
   ]);
 
+const codexLimited = (cwd: string) =>
+  screen([
+    ...codexHead(cwd),
+    ...codexSteps(),
+    [t("■ You've hit your usage limit. Try again later.", RED)],
+    ...codexPrompt("Summarize recent commits", 64),
+  ]);
+
 /** `?cols=210` alarga todas as telas; uma lista (`210,120,120`) vale por terminal, em ciclo */
 function colsFor(param: string | null, i: number): number {
   const list = (param ?? "").split(",");
@@ -201,6 +222,8 @@ const SPECS: Spec[] = [
   { provider: "codex", project: "loja-web", title: "Corrigir o total com cupom", state: "working", account: "codex1" },
   { provider: "claude", project: "documentacao", title: "README de instalação", state: "idle", sinceMin: 38 },
   { provider: "codex", project: "infra-admin", title: null, state: "unknown", account: "codex2" },
+  { provider: "claude", project: "api-backend", title: "Paginar a lista de pedidos", state: "limited", sinceMin: 14 },
+  { provider: "codex", project: "scripts", title: "Backup diário do banco", state: "limited", account: "codex2" },
   { provider: "claude", project: "pipeline-dados", title: "Migrar as tarefas agendadas para a fila", state: "working", sinceMin: 11 },
   { provider: "codex", project: "loja-web", title: "Componentes de tabela", state: "working", account: "codex" },
   { provider: "claude", project: "api-backend", title: "Exportar CSV com acentuação correta", state: "idle", sinceMin: 75 },
@@ -218,6 +241,7 @@ function session(spec: Spec, i: number, now: number, cols: number): TerminalSess
     if (spec.state === "unknown") return null;
     if (working) return (claude ? claudeWorking : codexWorking)(cwd, activity!);
     if (spec.state === "waiting") return claudeWaiting(cwd);
+    if (spec.state === "limited") return (claude ? claudeLimited : codexLimited)(cwd);
     return (claude ? claudeIdle : codexIdle)(cwd);
   };
   const drawn = draw();
@@ -232,6 +256,7 @@ function session(spec: Spec, i: number, now: number, cols: number): TerminalSess
     state: spec.state,
     stateSince: spec.sinceMin ? now - spec.sinceMin * 60_000 : null,
     answeredAt: null,
+    resetsAt: spec.state === "limited" && claude ? now + 95 * 60_000 : null,
     startedAt: now - (SPECS.length - i) * 600_000,
     activity,
     screen: drawn && widen(drawn, cols),
@@ -243,7 +268,7 @@ function session(spec: Spec, i: number, now: number, cols: number): TerminalSess
 
 const loadedAt = Date.now();
 
-/** `n` de 0 a 12; fora disso, ou sem número, vale o padrão de 6. */
+/** `n` de 0 a 14; fora disso, ou sem número, vale o padrão de 6. */
 /** `finish`: depois de quantos segundos os que trabalham terminam. */
 export function mockTerminals(n: string | null, cols: string | null = null, finish: string | null = null): TerminalSession[] {
   const wanted = n === null || n === "" ? NaN : Number(n);

@@ -99,7 +99,7 @@ export function cardFontSize(grid: Grid, cols: number, charRatio: number): numbe
 }
 
 const matches = (s: TerminalSession, filter: TerminalFilter) =>
-  filter === "all" || (filter === "idle" ? s.state === "idle" || s.state === "unknown" : s.state === filter);
+  filter === "all" || (filter === "idle" ? s.state !== "working" && s.state !== "waiting" : s.state === filter);
 
 export function filterByState<T extends TerminalSession>(sessions: T[], filter: TerminalFilter): T[] {
   return sessions.filter((s) => matches(s, filter));
@@ -150,3 +150,12 @@ export function cursorHtml(at: readonly [number, number] | null | undefined): st
 export function isReloadKey(e: { key: string; ctrlKey: boolean; metaKey: boolean }): boolean {
   return e.key === "F5" || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "r");
 }
+
+/** um terminal que acabou de abrir leva alguns instantes para ter uma tela */
+const READING_MS = 10_000;
+
+/** O que o cartão mostra no lugar da tela, `missingMs` depois de ficar sem ela. */
+export const noScreenText = (missingMs: number) =>
+  missingMs < READING_MS
+    ? "Lendo a tela…"
+    : "Não dá para ler a tela deste terminal. Se ele foi aberto como administrador, abra o app como administrador também.";

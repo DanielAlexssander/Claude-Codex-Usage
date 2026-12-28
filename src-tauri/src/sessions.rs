@@ -20,6 +20,7 @@ use terminal_host::protocol::{Status, Viewer, HOST_EXE, HOST_FLAG};
 use sysinfo::{Pid, Process, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
 mod background;
+mod last_reads;
 mod transcript;
 
 /// Um Codex aberto há menos que isto pode estar só carregando os servidores MCP.
@@ -62,6 +63,8 @@ pub enum Provider {
 pub enum TerminalState {
     Working,
     Waiting,
+    /// parado porque o uso da conta acabou
+    Limited,
     Idle,
     Unknown,
 }
@@ -83,6 +86,8 @@ pub struct TerminalSession {
     pub state_since: Option<i64>,
     /// quando a IA respondeu pela última vez (ver `transcript`); `None` enquanto ela trabalha e no Codex
     pub answered_at: Option<i64>,
+    /// ms epoch de quando o uso da conta volta, se `Limited` e informado (só no Claude)
+    pub resets_at: Option<i64>,
     pub started_at: Option<i64>,
     pub activity: Option<String>,
     pub screen: Option<TerminalScreen>,
@@ -282,6 +287,7 @@ fn claude_session(file: ClaudeFile, proc: &ProcInfo) -> TerminalSession {
         state: claude_status_state(file.status.as_deref()),
         state_since: file.status_updated_at,
         answered_at: None,
+        resets_at: None,
         started_at: file.started_at,
         activity: None,
         screen: None,
@@ -321,6 +327,7 @@ fn codex_session(pid: u32, proc: &ProcInfo) -> TerminalSession {
         state: TerminalState::Unknown,
         state_since: None,
         answered_at: None,
+        resets_at: None,
         started_at: i64::try_from(proc.started_secs).ok().map(|s| s * 1000),
         activity: None,
         screen: None,
@@ -563,6 +570,7 @@ fn with_windows(sessions: Vec<TerminalSession>, statuses: &HashMap<u32, Status>)
 struct Reading {
     system: System,
     screens: ScreenReader<HelperProcess>,
+    last_reads: last_reads::LastReads,
     transcripts: transcript::Transcripts,
     busy_codex: BusyCodex,
     /// a última rodada teve problema (para registrar só quando começa)
@@ -579,10 +587,11 @@ impl Reading {
             crate::diag_log(&format!("leitura dos terminais: {problem}"));
         }
         self.failing = round.problem.is_some();
+        let snapshots = self.last_reads.fill(&pids, round.snapshots, Instant::now());
         let hosts: Vec<u32> = found.iter().filter_map(|s| s.host).collect();
         let statuses = hosted::statuses(&hosts);
         let now = chrono::Utc::now().timestamp_millis();
-        let (sessions, windows) = join(found, round.snapshots, previous, |s| was_busy(s, &self.busy_codex, now));
+        let (sessions, windows) = join(found, snapshots, previous, |s| was_busy(s, &self.busy_codex, now));
         self.busy_codex = busy_codex(&sessions, &self.busy_codex);
         (self.with_answers(with_windows(sessions, &statuses)), windows)
     }
@@ -593,12 +602,30 @@ impl Reading {
         let ids: Vec<&str> = sessions.iter().filter_map(|s| s.resume.session_id.as_deref()).collect();
         self.transcripts.keep_only(&ids);
         let projects: Vec<PathBuf> = claude_config_dirs().iter().map(|d| d.join("projects")).collect();
-        let mut answered = |s: &TerminalSession| {
+        let mut last = |s: &TerminalSession| {
             let id = s.resume.session_id.as_deref()?;
             let at_rest = s.provider == Provider::Claude && s.state != TerminalState::Working;
-            at_rest.then(|| self.transcripts.answered_at(&projects, id)).flatten()
+            at_rest.then(|| self.transcripts.last(&projects, id)).flatten()
         };
-        sessions.into_iter().map(|s| TerminalSession { answered_at: answered(&s), ..s }).collect()
+        let now = chrono::Utc::now().timestamp_millis();
+        sessions
+            .into_iter()
+            .map(|s| match last(&s) {
+                Some(last) => with_last(s, last, now),
+                None => s,
+            })
+            .collect()
+    }
+}
+
+/// A sessão parada, com o que o registro diz dela. O uso que já voltou não prende mais o terminal.
+fn with_last(session: TerminalSession, last: transcript::Last, now: i64) -> TerminalSession {
+    let limit = last.limit.filter(|l| l.resets_at.is_none_or(|at| at > now));
+    TerminalSession {
+        answered_at: last.answered,
+        state: if limit.is_some() { TerminalState::Limited } else { session.state },
+        resets_at: limit.and_then(|l| l.resets_at),
+        ..session
     }
 }
 

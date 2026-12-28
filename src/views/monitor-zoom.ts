@@ -59,6 +59,8 @@ export interface Zoom {
   render(): void;
   fit(): void;
   onKey(e: KeyboardEvent): void;
+  /** ms epoch de quando volta o uso da conta de um terminal, se ela chegou ao limite */
+  usageBackAt(session: TerminalSession): number | null;
 }
 
 interface Options {
@@ -121,7 +123,7 @@ export function createZoom({ root, charRatio, sessions, navigable, canAdopt, onT
   function draw() {
     const session = current();
     if (!session || !card || (!real && hasSelection())) return;
-    card.update({ ...session, screen: screenNow() });
+    card.update({ ...session, resetsAt: session.resetsAt ?? usage.backAt(session), screen: screenNow() });
     fit();
   }
 
@@ -285,7 +287,7 @@ export function createZoom({ root, charRatio, sessions, navigable, canAdopt, onT
     // numa janela estreita o texto aparece cortado
     $("#zoom-hint").title = hintText;
     adopt.show(!kept && canAdopt());
-    const idle = session.state === "idle";
+    const idle = session.state === "idle" || session.state === "limited";
     $<HTMLButtonElement>("#zoom-adopt").disabled = !!adopting || !idle;
     $("#zoom-adopt").title = idle ? ADOPT.hint : ADOPT.busy;
     const go = $("#zoom-go");
@@ -426,5 +428,6 @@ export function createZoom({ root, charRatio, sessions, navigable, canAdopt, onT
     render,
     fit,
     onKey,
+    usageBackAt: usage.backAt,
   };
 }

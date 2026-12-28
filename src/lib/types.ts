@@ -196,7 +196,8 @@ export interface LimitWindow {
   note?: string;
 }
 
-export type TerminalState = "working" | "waiting" | "idle" | "unknown";
+/** "limited": parado porque o uso da conta acabou */
+export type TerminalState = "working" | "waiting" | "limited" | "idle" | "unknown";
 /** [texto, cor do texto, cor do fundo]; cores 0–15 da paleta do console, -1 = padrão */
 export type ScreenRun = [text: string, fg: number, bg: number];
 export interface TerminalScreen {
@@ -273,6 +274,8 @@ export interface TerminalSession {
   stateSince: number | null;
   /** ms epoch da última resposta da IA; null no Codex e enquanto ela trabalha */
   answeredAt: number | null;
+  /** ms epoch de quando o uso da conta volta; só no Claude com o uso esgotado */
+  resetsAt: number | null;
   /** ms epoch */
   startedAt: number | null;
   /** linha de atividade, ex.: "Working (12s • esc to interrupt)" */

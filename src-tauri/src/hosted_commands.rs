@@ -2,7 +2,7 @@
 
 use crate::hosted::Hosted;
 use crate::sessions::Terminals;
-use crate::{adopt, blocking, closing, monitor, terminal};
+use crate::{adopt, blocking, closing, focus, monitor, terminal};
 use std::path::Path;
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager, State, WebviewWindow};
@@ -100,7 +100,11 @@ fn folder(cwd: &str) -> Result<String, String> {
 #[tauri::command]
 pub async fn open_beside_terminal(app: AppHandle, window: WebviewWindow, pid: u32, target: String) -> Result<(), String> {
     from_monitor(&window)?;
-    blocking(move || terminal::open_dir(&target, Path::new(&app.state::<Terminals>().session(pid)?.cwd))).await?
+    blocking(move || {
+        let cwd = app.state::<Terminals>().session(pid)?.cwd;
+        focus::stay_on_monitor(&app, || terminal::open_dir(&target, Path::new(&cwd)))
+    })
+    .await?
 }
 
 /// Encerra a CLI do terminal e fecha a janela dela.

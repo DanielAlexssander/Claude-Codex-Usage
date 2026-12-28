@@ -15,6 +15,19 @@ const width = (w: LimitWindow | undefined) => Math.min(100, Math.max(0, w?.utili
 const resetText = (w: LimitWindow) =>
   w.resetsAt ? `reinicia ${when(w.resetsAt)} · em ${duration(w.resetsAt.getTime() - Date.now())}` : "sem reset informado";
 
+/** Quando a conta volta a ter uso: o último dos limites cheios a reiniciar. `null` se há uso ou não se sabe. */
+export function backAt(account: Snapshot, now = Date.now()): Date | null {
+  const full = ["five_hour", "seven_day"].map((key) => windowOf(account, key)).filter((w) => w && w.utilization >= 100);
+  const times = full.map((w) => w!.resetsAt?.getTime() ?? 0).filter((at) => at > now);
+  return times.length ? new Date(Math.max(...times)) : null;
+}
+
+/** "volta às 18:00", ao lado do uso de uma conta que chegou ao limite. */
+export function backHtml(account: Snapshot | undefined): string {
+  const at = account && backAt(account);
+  return at ? `<span class="usage-back" title="O uso da conta acabou">volta ${esc(when(at))}</span>` : "";
+}
+
 /** Uso das duas janelas de uma conta, do tamanho do seletor que fica ao lado no painel. */
 export function miniUsage(account: Snapshot | undefined, label = "Uso da conta selecionada"): string {
   if (!account) return "";

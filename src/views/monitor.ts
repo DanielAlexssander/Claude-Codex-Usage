@@ -220,6 +220,10 @@ export function mountMonitor(root: HTMLElement) {
     (next ?? $('.mon-pill[aria-pressed="true"]')).focus();
   }
 
+  /** o Codex não diz na conversa quando o uso volta: vale o registro da conta */
+  const withReset = (s: TerminalSession): TerminalSession =>
+    s.state === "limited" && !s.resetsAt ? { ...s, resetsAt: zoom.usageBackAt(s) } : s;
+
   function syncCards() {
     const alive = new Set(sessions.map((s) => s.pid));
     for (const [pid, card] of cards) {
@@ -239,7 +243,7 @@ export function mountMonitor(root: HTMLElement) {
         card.el.setAttribute("role", "button");
         cards.set(s.pid, card);
       }
-      card.update(s, isDone(seen, s));
+      card.update(withReset(s), isDone(seen, s));
       const color = colors.get(projectKey(s));
       card.setLink(color ? { color, count: projects.get(projectKey(s))!.length } : null);
       card.el.hidden = !visible.has(s.pid);

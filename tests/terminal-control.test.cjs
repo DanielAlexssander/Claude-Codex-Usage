@@ -182,3 +182,20 @@ test('uso no terminal ampliado: é o da conta em que ele roda', () => {
   assert.equal(U.usageHtml({ ...snapshot, codex: null }, { provider: 'codex', account: 'codex' }), '');
   assert.equal(U.usageHtml(null, { provider: 'claude', account: null }), '', 'uso ainda não lido');
 });
+
+test('conta no limite: ao lado do uso aparece quando ele volta', () => {
+  const format = load('src/lib/format.ts');
+  const A = load('src/views/panel-accounts.ts', { '../lib/format': format, '../lib/normalize': load('src/lib/normalize.ts', { './format': format }) });
+  const hour = 3_600_000;
+  const now = Date.now();
+  const at = (hours) => new Date(now + hours * hour).toISOString();
+  const account = (five, week, fiveAt = at(2), weekAt = at(50)) => ({ usage: { five_hour: { utilization: five, resets_at: fiveAt }, seven_day: { utilization: week, resets_at: weekAt } } });
+  const back = (a) => A.backAt(a, now)?.toISOString() ?? null;
+  assert.equal(back(account(99, 40)), null, 'ainda há uso');
+  assert.equal(back(account(100, 40)), at(2));
+  assert.equal(back(account(100, 100)), at(50), 'os dois cheios: vale o que demora mais');
+  assert.equal(back(account(100, 40, at(-1))), null, 'já voltou');
+  assert.equal(back(account(100, 40, null)), null, 'sem horário informado');
+  assert.match(A.backHtml(account(100, 40)), /volta (às |\w)/);
+  assert.equal(A.backHtml(account(10, 40)) + A.backHtml(undefined), '');
+});

@@ -45,6 +45,15 @@ fn raise(window: &WebviewWindow) -> tauri::Result<()> {
     window.set_focus()
 }
 
+/// Devolve o foco à janela já aberta. `false` se ela foi fechada ou minimizada pelo usuário.
+pub fn bring_back(app: &AppHandle) -> bool {
+    let Some(window) = app.get_webview_window(MONITOR) else { return false };
+    if window.is_minimized().unwrap_or(true) {
+        return false;
+    }
+    window.set_focus().map_err(|e| diag_log(&format!("foco nos terminais: {e}"))).is_ok()
+}
+
 /// Fechar destrói a janela e encerra o leitor de terminais; o app continua na bandeja.
 fn create(app: &AppHandle) -> tauri::Result<()> {
     let hide_on_share = app.state::<AppState>().settings.lock().unwrap().hide_on_share;

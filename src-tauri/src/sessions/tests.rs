@@ -291,6 +291,7 @@ fn session(provider: Provider, state: TerminalState) -> TerminalSession {
         state,
         state_since: None,
         answered_at: None,
+        resets_at: None,
         starting: false,
         started_at: Some(1),
         activity: None,

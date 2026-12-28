@@ -3,7 +3,7 @@
 use crate::hosted_commands::from_monitor;
 use crate::recovery::{self, Recovery, ReopenedSet, SaveResult, SavedSet};
 use crate::sessions::Terminals;
-use crate::{blocking, monitor};
+use crate::{blocking, focus, monitor};
 use tauri::{AppHandle, Manager, WebviewWindow};
 
 /// Roda fora da thread da interface e, com erro ou sem, avisa da lista como ficou.
@@ -58,7 +58,7 @@ pub async fn reopen_saved_terminals(
 ) -> Result<ReopenedSet, String> {
     from_monitor(&window)?;
     run(app, move |app| {
-        let result = app.state::<Recovery>().reopen_saved(&id, index);
+        let result = focus::stay_on_monitor(app, || app.state::<Recovery>().reopen_saved(&id, index));
         // o que abriu sai dos perdidos
         recovery::emit(app);
         result

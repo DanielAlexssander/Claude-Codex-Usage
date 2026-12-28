@@ -8,6 +8,7 @@ mod console;
 mod console_input;
 mod context_menu;
 mod credentials;
+mod focus;
 mod hosted;
 mod hosted_commands;
 mod intercept;
@@ -245,8 +246,9 @@ fn renew_login() -> Result<(), String> {
 
 /// Abre a CLI do provedor ativo (Claude Code ou Codex) num terminal, na pasta de um projeto
 /// recente da aba "Projetos". `mode`: "normal", "chrome" ou "code-mode" (os dois últimos só no Claude).
+/// `async` porque pode criar a janela dos terminais.
 #[tauri::command]
-fn open_project(app: AppHandle, path: String, mode: Option<String>, codex_profile: Option<usize>) -> Result<(), String> {
+async fn open_project(app: AppHandle, path: String, mode: Option<String>, codex_profile: Option<usize>) -> Result<(), String> {
     terminal::open_project(&app, &path, mode.as_deref().unwrap_or("normal"), codex_profile.unwrap_or(0))
 }
 

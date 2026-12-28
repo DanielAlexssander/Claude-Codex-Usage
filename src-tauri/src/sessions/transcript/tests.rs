@@ -23,7 +23,10 @@ impl Projects {
         std::fs::write(self.0.join("F--projeto").join(format!("{ID}.jsonl")), text).unwrap();
     }
     fn read(&self, transcripts: &mut Transcripts) -> Option<i64> {
-        transcripts.answered_at(std::slice::from_ref(&self.0), ID)
+        self.last(transcripts).answered
+    }
+    fn last(&self, transcripts: &mut Transcripts) -> Last {
+        transcripts.last(std::slice::from_ref(&self.0), ID).unwrap_or_default()
     }
 }
 
@@ -60,12 +63,38 @@ fn compacting_an_idle_conversation_is_not_an_answer() {
 }
 
 #[test]
+fn running_out_of_usage_is_not_an_answer() {
+    let projects = Projects::new("limite");
+    let mut transcripts = Transcripts::default();
+    let limit = |extra: &str| line("assistant", "2026-12-24T04:13:36Z", &format!(",\"error\":\"rate_limit\",\"isApiErrorMessage\":true{extra}"));
+    let reached = limit(",\"apiError\":\"usage_limit_reached\",\"quotaLimits\":{\"status\":\"rejected\",\"resetsAt\":1798088400}");
+    let task = line("assistant", FIRST, "");
+
+    // como o Claude Code grava: o aviso, uma informação e o pedido de continuar que ele deixa pronto
+    let stopped = task.clone() + &reached + &line("system", "2026-12-24T04:13:37Z", "") + &line("user", "2026-12-24T04:13:38Z", ",\"isMeta\":true");
+    projects.write(&stopped);
+    let limited = Last { answered: Some(ms(FIRST)), limit: Some(Limit { resets_at: Some(1_798_088_400_000) }) };
+    assert_eq!(projects.last(&mut transcripts), limited);
+
+    projects.write(&reached);
+    assert_eq!(projects.last(&mut transcripts), Last { answered: None, ..limited }, "logo no primeiro pedido");
+
+    let next = "2026-12-24T06:00:00Z";
+    projects.write(&(stopped + &line("assistant", next, "")));
+    assert_eq!(projects.last(&mut transcripts), Last { answered: Some(ms(next)), limit: None }, "voltou a responder");
+
+    // um ajudante sem uso não para a conversa, e outro erro da API não é falta de uso
+    projects.write(&(task + &line("assistant", next, ",\"isSidechain\":true,\"apiError\":\"usage_limit_reached\"") + &limit("")));
+    assert_eq!(projects.last(&mut transcripts).limit, None);
+}
+
+#[test]
 fn only_conversation_ids_become_file_names() {
     let projects = Projects::new("id");
     let mut transcripts = Transcripts::default();
     projects.write(&line("assistant", FIRST, ""));
     for id in ["", "..", r"..\F--projeto\x", "0a1b2c3d"] {
-        assert_eq!(transcripts.answered_at(std::slice::from_ref(&projects.0), id), None, "{id}");
+        assert_eq!(transcripts.last(std::slice::from_ref(&projects.0), id), None, "{id}");
     }
     assert!(projects.read(&mut transcripts).is_some());
     transcripts.keep_only(&[]);

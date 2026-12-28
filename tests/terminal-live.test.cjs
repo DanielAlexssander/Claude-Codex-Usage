@@ -26,6 +26,7 @@ test('mascote: parado dorme, pedido espera e trabalho mostra a ferramenta', () =
   assert.equal(M.mascotFor({ state: 'waiting', activity: null, screen: null }), 'waiting-for-you');
   assert.equal(M.mascotFor({ state: 'unknown', activity: null, screen: null }), null, 'sem leitura fica o logo');
   assert.equal(M.mascotFor({ state: 'idle', activity: null, screen: null }, true), 'task-done');
+  assert.equal(M.mascotFor({ state: 'limited', activity: null, screen: null }, true), 'out-of-usage');
   assert.equal(M.mascotFor({ state: 'working', activity: null, screen: null }), 'using-tool');
   const cases = [
     ['● Read(src/a.ts)', 'reading'], ['● Update(src/a.ts)', 'writing'], ['● Bash(npm run build)', 'running-commands'],
@@ -85,7 +86,7 @@ test('mascote do Codex: compactando, e pensando quando só há o raciocínio', (
 
 test('mascote: existe um arquivo para cada estado', () => {
   for (const name of ['asleep', 'waiting-for-you', 'using-tool', 'thinking', 'running-commands', 'reading', 'writing',
-    'searching-code', 'searching-web', 'testing', 'directing-helpers', 'compacting', 'task-done']) {
+    'searching-code', 'searching-web', 'testing', 'directing-helpers', 'compacting', 'task-done', 'out-of-usage']) {
     for (const folder of ['mascot', 'mascot-codex']) {
       assert.match(readFileSync(`src/assets/${folder}/${name}.svg`, 'utf8').slice(0, 200), /<svg/);
     }

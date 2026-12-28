@@ -2,7 +2,7 @@
 import { ago, esc } from "../lib/format";
 import { invoke, listen } from "../lib/ipc";
 import type { Snapshot, TerminalSession } from "../lib/types";
-import { codexAccounts, miniUsage } from "./panel-accounts";
+import { backAt, backHtml, codexAccounts, miniUsage } from "./panel-accounts";
 
 type Session = Pick<TerminalSession, "provider" | "account">;
 
@@ -21,7 +21,7 @@ export function usageHtml(snapshot: Snapshot | null, s: Session): string {
   // sem os segundos, que fariam a barra ser redesenhada a cada leitura
   const since = (at: number) => (Date.now() - at < 60_000 ? "agora" : ago(at));
   const read = data.updatedAt ? `Último registro ${since(data.updatedAt)}` : "Nenhum uso registrado nesta conta ainda";
-  return `<span title="${esc(read)}">${esc(name)}</span>${miniUsage(data, `Uso da conta ${name}`)}`;
+  return `<span title="${esc(read)}">${esc(name)}</span>${miniUsage(data, `Uso da conta ${name}`)}${backHtml(data)}`;
 }
 
 export function createTerminalUsage(host: HTMLElement) {
@@ -50,6 +50,11 @@ export function createTerminalUsage(host: HTMLElement) {
     show(next: Session) {
       session = next;
       draw();
+    },
+    /** ms epoch de quando volta o uso da conta de um terminal, se ela chegou ao limite */
+    backAt(s: Session): number | null {
+      const account = snapshot && accountOf(snapshot, s);
+      return (account && backAt(account.data)?.getTime()) ?? null;
     },
   };
 }

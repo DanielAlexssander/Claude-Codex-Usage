@@ -225,7 +225,7 @@ function mockSnapshot(): Snapshot {
     profile: { plan: n === 2 ? "pro" : "plus", account: { name: `Conta ${n}`, email: `conta${n}@example.com` } },
     updatedAt: Date.now() - n * 3600000,
   });
-  codex.codexProfiles = [extra(82, 64, 1), extra(12, 91, 2), { ...codex, usage: null, updatedAt: null, profile: null }];
+  codex.codexProfiles = [extra(82, 64, 1), extra(100, 91, 2), { ...codex, usage: null, updatedAt: null, profile: null }];
   return { ...claude, codex };
 }
 

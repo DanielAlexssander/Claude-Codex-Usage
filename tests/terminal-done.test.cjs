@@ -32,6 +32,12 @@ test('terminou: voltar a trabalhar ou a perguntar desfaz', () => {
   assert.equal(done(reads(['working', 'unknown', 'idle', 'idle'])), true, 'uma leitura que falhou não conta');
 });
 
+test('terminou: ficar sem uso no meio da tarefa não é terminar, nem quando o uso volta', () => {
+  assert.equal(done(reads(['working', 'limited', 'limited']), term('limited')), false);
+  assert.equal(done(reads(['working', 'idle', 'limited', 'idle', 'idle'])), false);
+  assert.equal(done(reads(['working', 'limited', 'working', 'idle', 'idle'])), true, 'continuou e terminou');
+});
+
 test('terminou: abrir o terminal no app marca como visto', () => {
   const finished = reads(['working', 'idle', 'idle']);
   assert.equal(done(D.markSeen(finished, term('idle'))), false);

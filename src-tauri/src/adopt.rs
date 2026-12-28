@@ -19,7 +19,7 @@ fn check(session: &TerminalSession) -> Result<(), String> {
     if session.host.is_some() {
         return Err("Este terminal já está no app.".into());
     }
-    if session.state != TerminalState::Idle {
+    if !matches!(session.state, TerminalState::Idle | TerminalState::Limited) {
         return Err(BUSY.into());
     }
     Ok(())

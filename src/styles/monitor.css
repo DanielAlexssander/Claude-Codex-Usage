@@ -407,6 +407,26 @@ body.view-monitor #app {
   opacity: 0.62;
 }
 
+/* o uso da conta acabou: aparece bem, sem piscar, porque não há o que fazer agora */
+.tc[data-state="limited"] {
+  border-color: var(--critical-ink);
+}
+.tc[data-state="limited"] .tc-hd {
+  background: color-mix(in srgb, var(--critical) 14%, transparent);
+}
+.tc[data-state="limited"] .tc-state {
+  border-color: transparent;
+  background: var(--critical-ink);
+  color: var(--bg);
+  font-weight: 700;
+}
+.tc[data-state="limited"] .tc-activity {
+  background: color-mix(in srgb, var(--critical) 12%, transparent);
+  color: var(--critical-ink);
+  font-family: inherit;
+  font-weight: 600;
+}
+
 /* terminou e ainda não foi visto: chama, mas abaixo de quem espera uma resposta */
 .tc[data-done] {
   border-color: var(--good);

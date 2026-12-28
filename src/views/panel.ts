@@ -7,7 +7,7 @@ import { claudeMark, providerMark } from "../lib/brand";
 import { applyPrefs } from "../lib/prefs";
 import type { LimitWindow, Settings, Snapshot, Totals } from "../lib/types";
 import { mountLostTerminals } from "./lost-terminals";
-import { accountSwitch, codexAccounts, miniUsage, renderAccounts } from "./panel-accounts";
+import { accountSwitch, backHtml, codexAccounts, miniUsage, renderAccounts } from "./panel-accounts";
 
 const I = {
   terminal: `<svg viewBox="0 0 16 16"><rect x="1.8" y="2.8" width="12.4" height="10.4" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M4.5 6l2 2-2 2M8.5 10.2h3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
@@ -346,6 +346,7 @@ export function mountPanel(root: HTMLElement) {
           ${a.org ? `<span class="acct-org" title="${esc(a.org)}">${esc(a.org)}</span>` : ""}
           <span class="chip" title="${esc(s.creds?.rateLimitTier ?? "")}">${I.bolt}${esc(p.plan)}${p.tier ? ` · ${esc(p.tier)}` : ""}</span>
           ${stale}
+          ${isCodex() ? backHtml(s) : ""}
         </div>
       </div>${isCodex() ? miniUsage(s) + accountSwitch(codexAccounts(rawSnapshot?.codex), codexProfile) : ""}`;
     root.querySelector(".brand-title span")!.textContent = `Uso do ${isCodex() ? "Codex" : "Claude Code"} · ${p.plan}`;

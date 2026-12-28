@@ -402,6 +402,7 @@ mod tests {
             state: sessions::TerminalState::Idle,
             state_since: None,
             answered_at: None,
+            resets_at: None,
             starting: false,
             started_at: Some(5),
             activity: None,

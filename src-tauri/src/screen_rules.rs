@@ -13,6 +13,17 @@ const CODEX_BULLETS: &[char] = &['•', '◦'];
 const CODEX_CONFIRM: &str = "Press enter to confirm";
 /// Começo do título do Codex quando ele espera uma resposta (o `!` pisca, alternando com `.`).
 const CODEX_ACTION_TITLES: [&str; 2] = ["[ ! ] Action Required", "[ . ] Action Required"];
+/// Marcador das mensagens de erro do Codex.
+const CODEX_ERROR: &str = "■ ";
+/// Começos do erro do Codex quando o uso ou os créditos da conta acabam.
+const CODEX_LIMITS: [&str; 4] = [
+    "You've hit your usage limit",
+    "You hit your spend cap",
+    "Your workspace is out of credits",
+    "Quota exceeded",
+];
+/// Fim do erro de uma chave de API, projeto ou organização sem saldo ("Your API key has reached its spend limit.").
+const CODEX_API_LIMIT: &str = "has reached its spend limit";
 /// Símbolos que abrem a linha de andamento do Claude.
 const CLAUDE_SPINNER: &[char] = &['✢', '✳', '✶', '✻', '✽', '·', '*'];
 /// Fim da linha que o Claude deixa ao encerrar o turno com comandos em segundo plano:
@@ -61,9 +72,21 @@ pub fn codex_state(title: Option<&str>, lines: Option<&[String]>, was_busy: bool
         TerminalState::Waiting
     } else if was_busy && title.is_some_and(|t| t.starts_with(is_spinner)) {
         TerminalState::Working
+    } else if codex_out_of_usage(lines) {
+        TerminalState::Limited
     } else {
         TerminalState::Idle
     }
+}
+
+/// O último passo na tela é o erro de falta de uso. Depois de uma resposta nova (`• …`) ele é passado.
+fn codex_out_of_usage(lines: &[String]) -> bool {
+    let step = |l: &&str| l.starts_with(CODEX_ERROR) || l.starts_with(|c: char| CODEX_BULLETS.contains(&c));
+    let last = bottom(lines).find(step).and_then(|l| l.strip_prefix(CODEX_ERROR));
+    last.is_some_and(|message| {
+        let message = message.replace('’', "'");
+        CODEX_LIMITS.iter().any(|start| message.starts_with(start)) || message.contains(CODEX_API_LIMIT)
+    })
 }
 
 fn asks_in_title(title: Option<&str>) -> bool {
@@ -289,6 +312,25 @@ mod tests {
         ] {
             assert!(!shows_options(&other), "{other:?}");
         }
+    }
+
+    #[test]
+    fn codex_out_of_usage_is_the_last_step_on_the_screen() {
+        let state = |list: &[&str]| codex_state(Some("api"), Some(&lines(list)), true);
+        for message in [
+            "■ You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro) or try again at 3:04 PM.",
+            "■ You've hit your usage limit for GPT-5. Switch to another model now, or try again later.",
+            "■ Your workspace is out of credits. Ask your workspace owner to refill in order to continue.",
+            "■ Your API key has reached its spend limit.",
+            "■ You hit your spend cap set in your workspace. Increase your spend cap to continue.",
+        ] {
+            assert_eq!(state(&["• Ran ls", message, "", "› "]), TerminalState::Limited, "{message}");
+            assert_eq!(state(&[message, "› continue", "• Pronto, terminei.", "› "]), TerminalState::Idle, "voltou a responder");
+            assert_eq!(state(&[message, "• Working (2s • esc to interrupt)", "› "]), TerminalState::Working);
+        }
+        assert_eq!(state(&["■ Conversation interrupted", "› "]), TerminalState::Idle);
+        assert_eq!(state(&["■ Your API key is invalid.", "› "]), TerminalState::Idle, "outro erro");
+        assert_eq!(state(&["• O erro é: You've hit your usage limit", "› "]), TerminalState::Idle, "só citado na conversa");
     }
 
     #[test]

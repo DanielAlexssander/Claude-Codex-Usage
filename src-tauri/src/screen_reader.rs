@@ -12,7 +12,11 @@ use std::time::{Duration, Instant};
 
 /// Prazo de uma rodada inteira.
 const DEADLINE: Duration = Duration::from_secs(3);
-/// Quanto tempo um terminal que travou a leitura fica de fora.
+/// Silêncio que mostra que um terminal travou a leitura. Uma normal leva milissegundos.
+const STALL: Duration = Duration::from_secs(1);
+/// Quanto tempo um terminal que travou a leitura fica de fora: pouco na primeira vez (o console podia
+/// estar abrindo ou fechando), mais se ele trava de novo na volta.
+const FIRST_EXCLUSION: Duration = Duration::from_secs(5);
 const EXCLUSION: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,17 +46,22 @@ pub struct ScreenReader<H> {
     helper: Option<H>,
     /// terminais que travaram a leitura e até quando ficam de fora
     excluded: HashMap<u32, Instant>,
+    /// quem não coube na última rodada: vai na frente da próxima
+    behind: Vec<u32>,
 }
 
 impl<H> Default for ScreenReader<H> {
     fn default() -> Self {
-        Self { helper: None, excluded: HashMap::new() }
+        Self { helper: None, excluded: HashMap::new(), behind: Vec::new() }
     }
 }
 
 /// Por que o pedido ao auxiliar não foi até o fim.
 enum Interrupted {
+    /// o primeiro pendente não respondeu
     Stalled,
+    /// a rodada acabou antes de todos responderem, sem ninguém travado
+    OutOfTime,
     Died(String),
 }
 
@@ -60,32 +69,50 @@ impl<H: Helper> ScreenReader<H> {
     /// Lê os terminais `pids`, iniciando o auxiliar se preciso. O que não for respondido fica de
     /// fora do resultado.
     pub fn read(&mut self, pids: &[u32], now: Instant, mut start: impl FnMut() -> io::Result<H>) -> Round {
-        let mut pending: Vec<u32> =
-            pids.iter().copied().filter(|&pid| !self.is_excluded(pid, now)).take(MAX_PIDS).collect();
+        let mut pending = self.queue(pids, now);
         let mut round = Round::default();
         let deadline = Instant::now() + DEADLINE;
-        let mut retried = false;
+        // quantos faltavam quando o auxiliar morreu pela última vez
+        let mut left_at_death = None;
         while !pending.is_empty() {
             match self.exchange(&mut pending, &mut round, deadline, &mut start) {
                 Ok(()) => {}
                 Err(Interrupted::Stalled) => {
                     self.helper = None;
                     // o auxiliar responde em ordem: o primeiro sem resposta é o que travou
-                    self.exclude(pending[0], now, &mut round);
+                    let stalled = pending.remove(0);
+                    self.exclude(stalled, now, &mut round);
+                }
+                Err(Interrupted::OutOfTime) => {
+                    // as respostas que ainda viriam se misturariam às da próxima rodada
+                    self.helper = None;
+                    round.problem = Some(format!("não deu tempo de ler {} terminais", pending.len()));
+                    self.behind = pending;
                     break;
                 }
                 Err(Interrupted::Died(why)) => {
-                    // morre quando o console a que estava acoplado fecha: tenta mais uma vez
+                    // morre quando o console a que estava acoplado fecha: tenta de novo, enquanto avançar
                     self.helper = None;
-                    if retried {
+                    if left_at_death == Some(pending.len()) {
                         round.problem = Some(why);
                         break;
                     }
-                    retried = true;
+                    left_at_death = Some(pending.len());
                 }
             }
         }
+        for snapshot in &round.snapshots {
+            self.excluded.remove(&snapshot.pid);
+        }
         round
+    }
+
+    /// Quem ler nesta rodada: primeiro os que ficaram para trás na anterior.
+    fn queue(&mut self, pids: &[u32], now: Instant) -> Vec<u32> {
+        let behind = std::mem::take(&mut self.behind);
+        let (first, rest): (Vec<u32>, Vec<u32>) =
+            pids.iter().filter(|&&pid| !self.is_excluded(pid, now)).partition(|pid| behind.contains(pid));
+        first.into_iter().chain(rest).take(MAX_PIDS).collect()
     }
 
     /// Digita no terminal. Depois que o pedido saiu não há segunda tentativa: as teclas podem já ter
@@ -133,7 +160,8 @@ impl<H: Helper> ScreenReader<H> {
         let Some(helper) = self.helper.as_mut() else { return Ok(()) };
         helper.send(&Request::Read(pending.clone())).map_err(|e| Interrupted::Died(format!("leitor encerrado: {e}")))?;
         while !pending.is_empty() {
-            match helper.receive(deadline.saturating_duration_since(Instant::now())) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match helper.receive(left.min(STALL)) {
                 // resposta atrasada ou de um pid que não foi pedido é ignorada
                 Ok(snapshot) => {
                     if let Some(i) = pending.iter().position(|&pid| pid == snapshot.pid) {
@@ -142,6 +170,7 @@ impl<H: Helper> ScreenReader<H> {
                     }
                 }
                 Err(ReceiveError::Invalid(why)) => round.problem = Some(why),
+                Err(ReceiveError::TimedOut) if left < STALL => return Err(Interrupted::OutOfTime),
                 Err(ReceiveError::TimedOut) => return Err(Interrupted::Stalled),
                 Err(ReceiveError::Closed) => return Err(Interrupted::Died("o leitor encerrou sozinho".into())),
             }
@@ -154,12 +183,12 @@ impl<H: Helper> ScreenReader<H> {
     }
 
     fn exclude(&mut self, pid: u32, now: Instant, round: &mut Round) {
-        // avisa só na primeira vez de cada processo, para não encher o log
-        if self.excluded.insert(pid, now + EXCLUSION).is_none() {
-            round.problem = Some(format!(
-                "o terminal do processo {pid} não respondeu; fica de fora por {} s",
-                EXCLUSION.as_secs()
-            ));
+        // quem volta a responder sai da lista: se ainda está nela, travou de novo
+        let again = self.excluded.contains_key(&pid);
+        self.excluded.insert(pid, now + if again { EXCLUSION } else { FIRST_EXCLUSION });
+        // avisa só na primeira vez, para não encher o log
+        if !again {
+            round.problem = Some(format!("o terminal do processo {pid} não respondeu; fica de fora por alguns segundos"));
         }
     }
 }
@@ -346,26 +375,71 @@ mod tests {
     }
 
     #[test]
-    fn stall_keeps_partial_results_and_leaves_the_stalled_terminal_out_for_a_while() {
+    fn a_stalled_terminal_does_not_stop_the_others_and_stays_out_for_a_while() {
+        let stall = || Err(ReceiveError::TimedOut);
         let mut fakes = Fakes::new(vec![
-            vec![snap(1), Err(ReceiveError::TimedOut)],
-            vec![snap(1), snap(3), snap(1), Err(ReceiveError::TimedOut)],
+            vec![snap(1), stall()],
+            vec![snap(3), snap(1), snap(3), snap(1), stall()],
+            vec![snap(1), snap(1), snap(2), stall()],
         ]);
         let mut reader = ScreenReader::default();
         let now = Instant::now();
 
-        let round = fakes.read(&mut reader, &[1, 2, 3], now);
-        assert_eq!(pids(&round), [1]);
-        assert!(round.problem.as_deref().is_some_and(|p| p.contains('2')), "{:?}", round.problem);
-        assert_eq!(fakes.started_and_stopped(), (1, 1), "o auxiliar travado é encerrado");
+        let after = |secs| now + Duration::from_secs(secs);
 
-        let round = fakes.read(&mut reader, &[1, 2, 3], now + Duration::from_secs(29));
+        let round = fakes.read(&mut reader, &[1, 2, 3], now);
+        assert_eq!(pids(&round), [1, 3], "só o que travou fica sem leitura");
+        assert!(round.problem.as_deref().is_some_and(|p| p.contains('2')), "{:?}", round.problem);
+        assert_eq!(fakes.started_and_stopped(), (2, 1), "o auxiliar travado é encerrado");
+
+        let round = fakes.read(&mut reader, &[1, 2, 3], after(4));
         assert_eq!((pids(&round), round.problem), (vec![1, 3], None));
 
-        // passado o prazo ele volta a ser pedido; travando de novo, não repete o aviso no log
-        let round = fakes.read(&mut reader, &[1, 2], now + Duration::from_secs(31));
+        // volta logo; travando de novo, fica mais tempo de fora e não repete o aviso no log
+        let round = fakes.read(&mut reader, &[1, 2], after(6));
         assert_eq!((pids(&round), round.problem), (vec![1], None));
-        assert_eq!(fakes.sent(), [vec![1, 2, 3], vec![1, 3], vec![1, 2]]);
+        assert_eq!(pids(&fakes.read(&mut reader, &[1, 2], after(30))), [1]);
+
+        // respondeu: a próxima falha volta a contar do começo
+        assert_eq!(pids(&fakes.read(&mut reader, &[1, 2], after(37))), [1, 2]);
+        assert_eq!(fakes.sent(), [vec![1, 2, 3], vec![3], vec![1, 3], vec![1, 2], vec![1], vec![1, 2]]);
+        assert!(reader.excluded.is_empty());
+    }
+
+    /// Demora de verdade a cada resposta, sem travar.
+    struct Slow(Vec<u32>, Duration);
+
+    impl Helper for Slow {
+        fn send(&mut self, request: &Request) -> io::Result<()> {
+            if let Request::Read(pids) = request {
+                self.0 = pids.clone();
+            }
+            Ok(())
+        }
+        fn receive(&mut self, timeout: Duration) -> Result<ConsoleSnapshot, ReceiveError> {
+            std::thread::sleep(self.1.min(timeout));
+            if self.1 > timeout { Err(ReceiveError::TimedOut) } else { snap(self.0.remove(0)) }
+        }
+    }
+
+    #[test]
+    fn a_slow_round_blames_nobody_and_the_next_one_starts_with_who_was_left() {
+        let mut reader = ScreenReader::default();
+        let read = |reader: &mut ScreenReader<Slow>| reader.read(&[1, 2, 3, 4, 5], Instant::now(), || Ok(Slow(vec![], Duration::from_millis(700))));
+
+        let round = read(&mut reader);
+        assert_eq!(pids(&round), [1, 2, 3, 4]);
+        assert!(round.problem.is_some() && reader.excluded.is_empty());
+
+        assert_eq!(pids(&read(&mut reader))[0], 5);
+    }
+
+    #[test]
+    fn several_consoles_closing_in_a_row_do_not_end_the_round() {
+        let died = || Err(ReceiveError::Closed);
+        let mut fakes = Fakes::new(vec![vec![snap(1), died()], vec![snap(2), died()], vec![snap(3)]]);
+        let round = fakes.read(&mut ScreenReader::default(), &[1, 2, 3], Instant::now());
+        assert_eq!((pids(&round), round.problem), (vec![1, 2, 3], None));
     }
 
     #[test]

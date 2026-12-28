@@ -4,7 +4,7 @@ import type { TerminalScreen, TerminalSession } from "./types";
 
 export type Mascot =
   | "asleep" | "waiting-for-you" | "using-tool" | "thinking" | "running-commands" | "reading" | "writing"
-  | "searching-code" | "searching-web" | "testing" | "directing-helpers" | "compacting" | "task-done";
+  | "searching-code" | "searching-web" | "testing" | "directing-helpers" | "compacting" | "task-done" | "out-of-usage";
 
 /** linhas do fim da tela em que a ferramenta em uso é procurada */
 const TAIL = 24;
@@ -87,5 +87,6 @@ function workingMascot({ provider, activity, screen }: Session): Mascot {
 export function mascotFor(s: Session, done = false): Mascot | null {
   if (s.state === "idle") return done ? "task-done" : "asleep";
   if (s.state === "waiting") return "waiting-for-you";
+  if (s.state === "limited") return "out-of-usage";
   return s.state === "working" ? workingMascot(s) : null;
 }

@@ -3,7 +3,7 @@ import type { TerminalSession } from "./types";
 
 const PHASES = ["seen", "waiting", "busy", "settling", "done"] as const;
 /**
- * seen: parado e sem novidade · waiting: pediu algo ao usuário · busy: trabalhando ·
+ * seen: parado e sem novidade · waiting: pediu algo ao usuário, ou ficou sem uso · busy: trabalhando ·
  * settling: parou na última leitura (entre duas etapas a IA pode parecer parada) · done: terminou e não foi visto
  */
 type Phase = (typeof PHASES)[number];
@@ -42,7 +42,8 @@ function next(before: Entry | undefined, s: Session, open: boolean): Entry | und
   const known = before?.answered ?? null;
   const latest = s.answeredAt ?? known;
   if (s.state === "working") return { phase: "busy", since, answered: known };
-  if (s.state === "waiting") return { phase: "waiting", since, answered: latest };
+  // sem uso, a tarefa parou no meio: não terminou, nem quando o uso volta
+  if (s.state === "waiting" || s.state === "limited") return { phase: "waiting", since, answered: latest };
   const phase = open ? "seen" : idlePhase(before, s);
   // até ser vista, a resposta nova continua sendo novidade
   return { phase, since, answered: phase === "seen" ? latest : known };

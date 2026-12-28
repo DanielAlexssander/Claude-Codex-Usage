@@ -1,13 +1,11 @@
 // Um cartão do painel de terminais: cabeçalho, tela espelhada e atividade.
 import { providerMark } from "../lib/brand";
-import { ago } from "../lib/format";
+import { ago, when } from "../lib/format";
 import { mascotFor } from "../lib/mascot";
 import { mascotHtml } from "../lib/mascot-files";
-import { cursorHtml, screenHtml, trimScreen } from "../lib/terminals";
+import { cursorHtml, noScreenText, screenHtml, trimScreen } from "../lib/terminals";
 import type { TerminalScreen, TerminalSession, TerminalState } from "../lib/types";
 
-const NO_SCREEN =
-  "Não dá para ler a tela deste terminal. Se ele foi aberto como administrador, abra o app como administrador também.";
 
 const icon = (body: string) => `<svg viewBox="0 0 16 16" aria-hidden="true">${body}</svg>`;
 const STROKE = `fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"`;
@@ -15,12 +13,15 @@ const STROKE = `fill="none" stroke="currentColor" stroke-width="2" stroke-lineca
 export const STATES: Record<TerminalState, { label: string; icon: string }> = {
   working: { label: "Trabalhando", icon: icon(`<path class="spinner" d="M8 2.2a5.8 5.8 0 1 1-5.8 5.8" ${STROKE}/>`) },
   waiting: { label: "Aguardando você", icon: icon(`<path d="M8 2.8v6.4M8 13v.2" ${STROKE} stroke-width="2.6"/>`) },
+  limited: { label: "Uso esgotado", icon: icon(`<path d="M1.8 5h10.4v6H1.8zM14.4 7v2M4.2 7.4v1.2" ${STROKE}/>`) },
   idle: { label: "Parado", icon: icon(`<path d="M5.6 3.5v9M10.4 3.5v9" ${STROKE}/>`) },
   unknown: { label: "Sem leitura", icon: icon(`<path d="M5.6 5.6a2.5 2.5 0 1 1 3.5 2.3c-.8.4-1.1.9-1.1 1.7M8 13v.2" ${STROKE}/>`) },
 };
 
 const DONE = { label: "Terminou", icon: icon(`<path d="M3 8.6l3.4 3.4L13 4.6" ${STROKE} stroke-width="2.4"/>`) };
 const DONE_HINT = "Terminou a tarefa. Clique para ver o que foi feito.";
+const limitHint = (resetsAt: number | null) =>
+  resetsAt ? `O uso da conta acabou. Volta ${when(new Date(resetsAt))}.` : "O uso da conta acabou.";
 
 export interface Card {
   el: HTMLElement;
@@ -77,6 +78,8 @@ export function createCard({ cursor = false, live }: CardOptions = {}): Card {
   const pre = $("pre");
   const activity = $(".tc-activity");
   let drawn: string | null = null;
+  /** desde quando não há tela para mostrar */
+  let missingSince: number | null = null;
   let logo = "";
   if (live) {
     $(".tc-screen").classList.add("is-live");
@@ -84,13 +87,14 @@ export function createCard({ cursor = false, live }: CardOptions = {}): Card {
   }
 
   function drawScreen(screen: TerminalScreen | null) {
+    missingSince = screen ? null : (missingSince ?? Date.now());
+    setText($(".tc-noscreen"), missingSince === null ? "" : noScreenText(Date.now() - missingSince));
     const at = cursor ? screen?.cursor : null;
     const key = JSON.stringify([screen?.cols, screen?.lines, at]);
     if (key === drawn) return;
     drawn = key;
     $(".tc-view").hidden = !screen;
     $(".tc-noscreen").hidden = !!screen;
-    setText($(".tc-noscreen"), screen ? "" : NO_SCREEN);
     // screenHtml escapa todo o texto vindo do terminal
     pre.innerHTML = screen ? screenHtml(trimScreen(screen.lines, at?.[1])) + cursorHtml(at) : "";
     pre.style.width = screen ? `${screen.cols}ch` : "";
@@ -119,8 +123,9 @@ export function createCard({ cursor = false, live }: CardOptions = {}): Card {
     }
     setText($(".tc-since"), s.stateSince ? ago(s.stateSince) : "");
     const busy = !live && s.state === "working" && !!s.activity;
-    activity.hidden = !busy && !done;
-    setText(activity, done ? DONE_HINT : busy ? s.activity! : "");
+    const hint = done ? DONE_HINT : s.state === "limited" ? limitHint(s.resetsAt) : busy ? s.activity! : "";
+    activity.hidden = !hint;
+    setText(activity, hint);
     el.setAttribute("aria-label", `${s.project}, ${s.provider === "codex" ? "Codex" : "Claude"}, ${info.label}`);
   }
 

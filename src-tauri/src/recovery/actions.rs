@@ -124,7 +124,7 @@ fn blocker(state: Option<TerminalState>) -> Option<&'static str> {
         Some(TerminalState::Working | TerminalState::Waiting) => Some(STARTED),
         Some(TerminalState::Unknown) => Some(UNSEEN),
         // parado; ou já fora da lista, e quem fecha diz que saiu
-        Some(TerminalState::Idle) | None => None,
+        Some(TerminalState::Idle | TerminalState::Limited) | None => None,
     }
 }
 

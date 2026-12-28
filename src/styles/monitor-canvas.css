@@ -146,7 +146,8 @@
 .zoom-hint { flex: 1; min-width: 0; overflow: hidden; color: var(--text-2); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .zoom-err:empty { display: none; }
 .zoom-usage { display: flex; flex: none; align-items: center; gap: 10px; }
-.zoom-usage > span { color: var(--text-2); font-size: 13px; font-weight: 600; white-space: nowrap; }
+.zoom-usage > span:first-child { color: var(--text-2); font-size: 13px; font-weight: 600; white-space: nowrap; }
+.zoom-usage .usage-back { font-size: 13px; }
 .zoom-usage .mini-usage { width: 150px; height: 32px; font-size: 11px; font-variant-numeric: tabular-nums; }
 .zoom-usage .mini-row { grid-template-columns: 28px 1fr 34px; gap: 6px; }
 .zoom-body .tc-screen { cursor: text; }
