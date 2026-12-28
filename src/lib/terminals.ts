@@ -152,7 +152,7 @@ export function isReloadKey(e: { key: string; ctrlKey: boolean; metaKey: boolean
 }
 
 /** um terminal que acabou de abrir leva alguns instantes para ter uma tela */
-const READING_MS = 10_000;
+const READING_MS = 30_000;
 
 /** O que o cartão mostra no lugar da tela, `missingMs` depois de ficar sem ela. */
 export const noScreenText = (missingMs: number) =>

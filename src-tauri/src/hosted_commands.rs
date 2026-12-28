@@ -102,7 +102,7 @@ pub async fn open_beside_terminal(app: AppHandle, window: WebviewWindow, pid: u3
     from_monitor(&window)?;
     blocking(move || {
         let cwd = app.state::<Terminals>().session(pid)?.cwd;
-        focus::stay_on_monitor(&app, || terminal::open_dir(&target, Path::new(&cwd)))
+        focus::stay_on_monitor(&app, || terminal::open_dir(&target, Path::new(&cwd)), |r| usize::from(r.is_ok()))
     })
     .await?
 }

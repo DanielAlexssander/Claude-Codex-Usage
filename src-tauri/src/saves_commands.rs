@@ -58,7 +58,8 @@ pub async fn reopen_saved_terminals(
 ) -> Result<ReopenedSet, String> {
     from_monitor(&window)?;
     run(app, move |app| {
-        let result = focus::stay_on_monitor(app, || app.state::<Recovery>().reopen_saved(&id, index));
+        let reopen = || app.state::<Recovery>().reopen_saved(&id, index);
+        let result = focus::stay_on_monitor(app, reopen, |r| r.as_ref().map_or(0, |set| set.opened));
         // o que abriu sai dos perdidos
         recovery::emit(app);
         result

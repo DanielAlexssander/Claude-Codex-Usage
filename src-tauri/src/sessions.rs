@@ -20,7 +20,7 @@ use terminal_host::protocol::{Status, Viewer, HOST_EXE, HOST_FLAG};
 use sysinfo::{Pid, Process, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
 mod background;
-mod last_reads;
+pub(crate) mod last_reads;
 mod transcript;
 
 /// Um Codex aberto há menos que isto pode estar só carregando os servidores MCP.

@@ -177,7 +177,7 @@ pub fn open_project(app: &AppHandle, path: &str, mode: &str, profile: usize) -> 
     if !dir.is_dir() {
         return Err(format!("A pasta do projeto não existe mais: {path}"));
     }
-    focus::stay_on_monitor(app, || run_in_terminal(dir, &launch, &name))?;
+    focus::stay_on_monitor(app, || run_in_terminal(dir, &launch, &name), |r| usize::from(r.is_ok()))?;
     // aberto o terminal, o painel sai da frente, a não ser que esteja fixado
     if !st.pinned.load(Ordering::Relaxed) {
         windows::hide_panel(app);

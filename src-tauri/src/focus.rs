@@ -1,5 +1,5 @@
-//! Abrir um terminal pelo app não tira o usuário da janela "Terminais". O Windows passa o foco para a
-//! janela que nasce; quando isso acontece, o app volta para a frente.
+//! Abrir um terminal pelo app não tira o usuário da janela "Terminais": a janela que nasce é minimizada, e
+//! o foco volta para a que estava na frente.
 
 use crate::monitor;
 use std::collections::HashSet;
@@ -13,37 +13,72 @@ const APPEARS: Duration = Duration::from_secs(8);
 /// Com o Windows Terminal em abas a janela já existia. Só logo depois de abrir: mais tarde, quem a trouxe
 /// para a frente foi o usuário.
 const TAB_APPEARS: Duration = Duration::from_secs(3);
-/// A janela que nasce pode pedir o foco mais de uma vez; depois disso, quem a escolheu foi o usuário.
-const INSISTS: Duration = Duration::from_millis(700);
+/// O Windows Terminal, ao terminar de abrir, mostra de novo a janela minimizada. Quieta por esse tempo,
+/// quem a mostrar foi o usuário.
+const SETTLES: Duration = Duration::from_secs(1);
+const INSISTS_AT_MOST: Duration = Duration::from_secs(5);
 
-/// Decide quando devolver o foco, sem depender do Windows.
+/// Uma janela em que o app mexeu: quando foi a primeira vez e a última.
+struct Handled {
+    window: isize,
+    first: Instant,
+    last: Instant,
+}
+
+impl Handled {
+    fn settled(&self, now: Instant) -> bool {
+        now.duration_since(self.last) >= SETTLES || now.duration_since(self.first) >= INSISTS_AT_MOST
+    }
+}
+
+/// Decide em que janelas mexer, sem depender do Windows.
 struct Keeper {
     existing: HashSet<isize>,
-    /// janelas de que o foco já foi tirado, e quando foi a primeira vez
-    handled: Vec<(isize, Instant)>,
+    created: Vec<Handled>,
+    tabbed: Vec<Handled>,
 }
 
 impl Keeper {
     fn new(existing: HashSet<isize>) -> Self {
-        Self { existing, handled: Vec::new() }
+        Self { existing, created: Vec::new(), tabbed: Vec::new() }
     }
 
-    /// `front`: o terminal que está na frente agora. `opened`: quando o último terminal foi aberto.
-    fn takes_back(&mut self, front: isize, opened: Instant, now: Instant) -> bool {
-        if let Some((_, first)) = self.handled.iter().find(|(window, _)| *window == front) {
-            return now.duration_since(*first) < INSISTS;
-        }
-        if self.existing.contains(&front) && now.duration_since(opened) >= TAB_APPEARS {
+    /// Se `shown`, um terminal à mostra, deve ser minimizado: só os que o app abriu, até `expected` janelas.
+    fn minimizes(&mut self, shown: isize, expected: usize, now: Instant) -> bool {
+        let known = self.created.iter().any(|h| h.window == shown);
+        if self.existing.contains(&shown) || (!known && self.created.len() >= expected) {
             return false;
         }
-        self.handled.push((front, now));
-        true
+        insists(&mut self.created, shown, now)
+    }
+
+    /// Se o foco deve sair de `front`: um terminal de antes que ganhou uma aba. Minimizá-lo esconderia as
+    /// outras abas. `opened`: quando o último terminal foi aberto.
+    fn takes_back(&mut self, front: isize, opened: Instant, now: Instant) -> bool {
+        self.existing.contains(&front)
+            && now.duration_since(opened) < TAB_APPEARS
+            && insists(&mut self.tabbed, front, now)
+    }
+
+    /// As `expected` janelas já apareceram e ficaram minimizadas.
+    fn done(&self, expected: usize, now: Instant) -> bool {
+        self.created.len() >= expected && self.created.iter().all(|h| h.settled(now))
     }
 }
 
-/// Abre a janela "Terminais" (ou a traz para a frente), roda `open`, que abre um ou mais terminais, e a
-/// mantém na frente enquanto eles aparecem. Bloqueia só durante `open`.
-pub fn stay_on_monitor<T>(app: &AppHandle, open: impl FnOnce() -> T) -> T {
+/// Anota mais uma vez em `window`; `false` se ela já tinha sossegado.
+fn insists(handled: &mut Vec<Handled>, window: isize, now: Instant) -> bool {
+    match handled.iter_mut().find(|h| h.window == window) {
+        Some(h) if h.settled(now) => return false,
+        Some(h) => h.last = now,
+        None => handled.push(Handled { window, first: now, last: now }),
+    }
+    true
+}
+
+/// Abre a janela "Terminais" (ou a traz para a frente), roda `open`, que abre um ou mais terminais, e
+/// minimiza os que aparecem. `opened`: quantos `open` abriu. Bloqueia só durante `open`.
+pub fn stay_on_monitor<T>(app: &AppHandle, open: impl FnOnce() -> T, opened: impl FnOnce(&T) -> usize) -> T {
     // fora do Windows essa janela não lê os terminais: o foco fica com o que abriu
     if !cfg!(windows) {
         return open();
@@ -52,31 +87,41 @@ pub fn stay_on_monitor<T>(app: &AppHandle, open: impl FnOnce() -> T) -> T {
         crate::diag_log(&format!("foco: {e}"));
         return open();
     }
-    let (done, finished) = mpsc::channel::<()>();
+    let (count, finished) = mpsc::channel();
     let keeper = Keeper::new(windows::terminals());
     let app = app.clone();
-    std::thread::spawn(move || watch(&app, keeper, &finished));
+    std::thread::spawn(move || watch(keeper, &finished, || monitor::bring_back(&app)));
     let result = open();
     // o vigia pode já ter saído, se a janela foi fechada
-    let _ = done.send(());
+    let _ = count.send(opened(&result));
     result
 }
 
-fn watch(app: &AppHandle, mut keeper: Keeper, finished: &mpsc::Receiver<()>) {
-    let mut opening = true;
+/// `bring_back` devolve o foco à janela "Terminais"; `false` se ela não está mais aberta.
+fn watch(mut keeper: Keeper, finished: &mpsc::Receiver<usize>, bring_back: impl Fn() -> bool) {
+    let mut expected = None;
     let mut opened = Instant::now();
-    while opening || opened.elapsed() < APPEARS {
-        if opening {
+    while expected.is_none() || opened.elapsed() < APPEARS {
+        if expected.is_none() {
             match finished.recv_timeout(POLL) {
-                Ok(()) | Err(RecvTimeoutError::Disconnected) => opening = false,
+                Ok(count) => expected = Some(count),
+                Err(RecvTimeoutError::Disconnected) => return,
                 Err(RecvTimeoutError::Timeout) => {}
             }
             opened = Instant::now();
         } else {
             std::thread::sleep(POLL);
         }
-        let Some(front) = windows::front_terminal() else { continue };
-        if keeper.takes_back(front, opened, Instant::now()) && !monitor::bring_back(app) {
+        let now = Instant::now();
+        for shown in windows::shown_terminals() {
+            if keeper.minimizes(shown, expected.unwrap_or(usize::MAX), now) {
+                windows::minimize(shown);
+            }
+        }
+        if windows::front_terminal().is_some_and(|front| keeper.takes_back(front, opened, now)) && !bring_back() {
+            return;
+        }
+        if expected.is_some_and(|count| keeper.done(count, now)) {
             return;
         }
     }
@@ -87,7 +132,9 @@ mod windows {
     use std::collections::HashSet;
     use windows_sys::core::BOOL;
     use windows_sys::Win32::Foundation::{HWND, LPARAM, TRUE};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, GetClassNameW, GetForegroundWindow, IsWindowVisible};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetClassNameW, GetForegroundWindow, IsIconic, IsWindowVisible, ShowWindowAsync, SW_MINIMIZE,
+    };
 
     /// Windows Terminal e console clássico.
     const CLASSES: [&str; 2] = ["CASCADIA_HOSTING_WINDOW_CLASS", "ConsoleWindowClass"];
@@ -123,6 +170,18 @@ mod windows {
         unsafe { EnumWindows(Some(add), &raw mut found as LPARAM) };
         found
     }
+
+    /// As que não estão minimizadas.
+    pub fn shown_terminals() -> HashSet<isize> {
+        // SAFETY: consulta sem ponteiros.
+        terminals().into_iter().filter(|&window| unsafe { IsIconic(window as HWND) } == 0).collect()
+    }
+
+    /// Minimiza e passa o foco à janela que estava na frente antes. Não espera o outro programa.
+    pub fn minimize(window: isize) {
+        // SAFETY: aceita qualquer valor de HWND; janela que não existe mais é recusada.
+        unsafe { ShowWindowAsync(window as HWND, SW_MINIMIZE) };
+    }
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -135,6 +194,10 @@ mod windows {
     pub fn terminals() -> HashSet<isize> {
         HashSet::new()
     }
+    pub fn shown_terminals() -> HashSet<isize> {
+        HashSet::new()
+    }
+    pub fn minimize(_window: isize) {}
 }
 
 #[cfg(test)]
@@ -144,21 +207,70 @@ mod tests {
     const OLD: isize = 1;
     const NEW: isize = 2;
 
+    const OTHER: isize = 3;
+
     #[test]
-    fn only_the_window_that_was_just_opened_loses_the_focus() {
-        let opened = Instant::now();
-        let at = |ms| opened + Duration::from_millis(ms);
+    fn only_the_windows_the_app_opened_are_minimized() {
+        let now = Instant::now();
         let mut keeper = Keeper::new(HashSet::from([OLD]));
-        assert!(keeper.takes_back(NEW, opened, at(5_000)), "o Windows Terminal pode demorar a abrir");
-        assert!(keeper.takes_back(NEW, opened, at(5_400)), "pediu o foco de novo ao terminar de abrir");
-        assert!(!keeper.takes_back(NEW, opened, at(6_000)), "o usuário clicou nela");
-        assert!(!keeper.takes_back(OLD, opened, at(6_000)), "o usuário foi para outro terminal");
+        assert!(!keeper.minimizes(OLD, 1, now), "já estava aberta");
+        assert!(keeper.minimizes(NEW, 1, now));
+        assert!(!keeper.minimizes(OTHER, 1, now), "o usuário abriu outra enquanto isso");
     }
 
     #[test]
-    fn a_new_tab_in_an_open_window_also_loses_the_focus() {
+    fn insists_until_the_window_settles_and_then_leaves_it_to_the_user() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut keeper = Keeper::new(HashSet::new());
+        assert!(!keeper.done(1, at(0)), "ainda não apareceu");
+        assert!(keeper.minimizes(NEW, 1, at(0)));
+        assert!(keeper.minimizes(NEW, 1, at(900)), "o Windows Terminal a mostrou de novo");
+        assert!(!keeper.done(1, at(1_800)));
+        assert!(keeper.done(1, at(1_900)));
+        assert!(!keeper.minimizes(NEW, 1, at(2_000)), "o usuário a abriu");
+    }
+
+    #[test]
+    fn gives_up_on_a_window_that_does_not_stay_minimized() {
+        let start = Instant::now();
+        let mut keeper = Keeper::new(HashSet::new());
+        let insisted = (0..200).filter(|i| keeper.minimizes(NEW, 1, start + POLL * *i)).count();
+        assert_eq!(insisted as u32, INSISTS_AT_MOST.as_millis() as u32 / POLL.as_millis() as u32);
+    }
+
+    #[test]
+    fn a_new_tab_in_an_open_window_only_loses_the_focus() {
         let opened = Instant::now();
         let mut keeper = Keeper::new(HashSet::from([OLD]));
         assert!(keeper.takes_back(OLD, opened, opened + Duration::from_secs(1)));
+        assert!(!keeper.takes_back(OLD, opened, opened + TAB_APPEARS), "o usuário foi para ela");
+        assert!(!keeper.takes_back(NEW, opened, opened), "a que nasceu é minimizada");
+    }
+
+    /// Abre dois terminais de verdade, que fecham sozinhos: `cargo test live_new_terminals -- --ignored --nocapture`.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "abre janelas"]
+    fn live_new_terminals_end_minimized() {
+        use std::os::windows::process::CommandExt;
+        let before = windows::terminals();
+        let shown = windows::shown_terminals();
+        let (count, finished) = mpsc::channel();
+        let keeper = Keeper::new(before.clone());
+        let watcher = std::thread::spawn(move || watch(keeper, &finished, || true));
+        for _ in 0..2 {
+            let mut cmd = std::process::Command::new(crate::system_dir::cmd_path());
+            cmd.args(["/C", "start"]).raw_arg("\"teste ccu\"").args(["cmd", "/C", "ping -n 9 127.0.0.1 >nul"]);
+            cmd.creation_flags(0x0800_0000).status().unwrap();
+        }
+        count.send(2).unwrap();
+        let started = Instant::now();
+        watcher.join().unwrap();
+        println!("sossegou em {:?}", started.elapsed());
+        assert_eq!(windows::terminals().difference(&before).count(), 2, "as duas abriram");
+        assert_eq!(windows::shown_terminals().difference(&before).count(), 0, "e ficaram minimizadas");
+        assert!(shown.is_subset(&windows::shown_terminals()), "as que já estavam abertas não mudaram");
+        assert!(windows::front_terminal().is_none_or(|front| before.contains(&front)));
     }
 }

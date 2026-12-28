@@ -199,6 +199,6 @@ test('F5 e Ctrl+R são teclas de recarregar; o resto passa', () => {
 
 test('cartão sem tela: no começo está lendo; só depois diz que não dá para ler', () => {
   assert.equal(T.noScreenText(0), 'Lendo a tela…');
-  assert.equal(T.noScreenText(9_000), 'Lendo a tela…');
-  assert.match(T.noScreenText(10_000), /Não dá para ler a tela deste terminal/);
+  assert.equal(T.noScreenText(29_000), 'Lendo a tela…');
+  assert.match(T.noScreenText(30_000), /Não dá para ler a tela deste terminal/);
 });
