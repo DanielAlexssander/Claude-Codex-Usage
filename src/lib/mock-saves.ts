@@ -44,31 +44,30 @@ function publish(next: SavedSet[]) {
 }
 
 function save(rawName: string | null, sessions: TerminalSession[]): SaveResult {
-  // o sem estado faz o papel do terminal cuja conversa não é conhecida
-  const known = sessions.filter((s) => s.state !== "unknown");
-  const kept: KeptTerminal[] = sessions
-    .filter((s) => s.state === "unknown")
-    .map((s) => ({ project: s.project, reason: "conversa não identificada" }));
-  if (!known.length) return { saved: null, busy: [], closed: 0, kept };
+  if (!sessions.length) throw "Nenhum terminal para salvar.";
   const set: SavedSet = {
     id: `mock-${++serial}`,
     name: cleanName(rawName ?? ""),
     savedAt: Date.now(),
     automatic: false,
-    terminals: known.map((s) => ({ provider: s.provider, account: s.account, project: s.project, cwd: s.cwd, title: s.title, lastActivity: s.startedAt })),
+    terminals: sessions.map((s) => ({ provider: s.provider, account: s.account, project: s.project, cwd: s.cwd, title: s.title, lastActivity: s.startedAt })),
   };
   publish([set, ...list()]);
-  return { saved: set, busy: [], closed: 0, kept };
+  return { saved: set, busy: [], closed: 0, kept: [], unsure: [] };
 }
 
 function saveAndClose(name: string | null, force: boolean, terminals: MockTerminals): SaveResult {
   const sessions = terminals.open();
   const busy = sessions.filter((s) => s.state === "working").map((s) => s.project);
-  if (busy.length && !force) return { saved: null, busy, closed: 0, kept: [] };
+  if (busy.length && !force) return { saved: null, busy, closed: 0, kept: [], unsure: [] };
   const result = save(name, sessions);
-  const closing = result.saved ? sessions.filter((s) => s.state !== "unknown") : [];
+  // o sem estado faz o papel do terminal cuja conversa não é conhecida
+  const closing = sessions.filter((s) => s.state !== "unknown");
+  const kept: KeptTerminal[] = sessions
+    .filter((s) => s.state === "unknown")
+    .map((s) => ({ project: s.project, reason: "conversa não identificada" }));
   closing.forEach((s) => terminals.close(s.pid));
-  return { ...result, closed: closing.length };
+  return { ...result, closed: closing.length, kept };
 }
 
 function reopen(id: string, index: number | null, terminals: MockTerminals): ReopenedSet {

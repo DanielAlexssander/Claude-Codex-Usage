@@ -58,10 +58,14 @@ function keptSentence(kept: KeptTerminal[], mode: SaveMode): string {
   return `${lead}: ${kept.map((k) => `${k.project} (${noDot(k.reason)})`).join(", ")}.`;
 }
 
-export function saveMessage({ saved, closed, kept }: SaveResult, mode: SaveMode): Message {
+export function saveMessage({ saved, closed, kept, unsure }: SaveResult, mode: SaveMode): Message {
   const first = saved ? savedSentence(saved.terminals.length, closed, mode) : "Nada foi salvo.";
-  const text = kept.length ? `${first} ${keptSentence(kept, mode)}` : first;
-  return { text, problem: !saved || kept.length > 0 };
+  const parts = [
+    first,
+    kept.length ? keptSentence(kept, mode) : "",
+    unsure.length ? `Ao abrir, confira a conversa: ${unsure.join(", ")} (pode ser outra da mesma pasta).` : "",
+  ];
+  return { text: parts.filter(Boolean).join(" "), problem: !saved || kept.length > 0 || unsure.length > 0 };
 }
 
 export function reopenMessage({ opened, alreadyOpen, failures }: ReopenedSet): Message {

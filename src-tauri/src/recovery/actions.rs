@@ -4,7 +4,7 @@
 use super::codex::Rollouts;
 use super::saves::{self, SaveSet, Shelf};
 use super::store::{Saved, Store};
-use super::{describe, now_ms, saved_sessions, LostTerminal, Recovery};
+use super::{describe, now_ms, saved_sessions, LostTerminal, Noted, Recovery};
 use crate::sessions::{self, Provider, TerminalSession, TerminalState, Terminals, GONE};
 use crate::{closing, diag_log};
 use serde::Serialize;
@@ -60,6 +60,8 @@ pub struct SaveResult {
     pub busy: Vec<String>,
     pub closed: usize,
     pub kept: Vec<KeptTerminal>,
+    /// projetos que entraram com a conversa mais provável, sem certeza de que é a deles
+    pub unsure: Vec<String>,
 }
 
 #[derive(Serialize, Debug)]
@@ -70,38 +72,55 @@ pub struct ReopenedSet {
     pub failures: Vec<String>,
 }
 
-type Described = Vec<(TerminalSession, Result<Saved, String>)>;
+type Described = Vec<(TerminalSession, Noted)>;
 
 struct Stored {
     set: SaveSet,
-    /// pid e projeto de quem entrou no salvo
-    saved: Vec<(u32, String)>,
-    kept: Vec<KeptTerminal>,
+    /// pid e projeto de quem pode ser fechado
+    closable: Vec<(u32, String)>,
+    /// quem entrou no salvo e não pode ser fechado
+    held: Vec<KeptTerminal>,
+    /// quem não entrou no salvo
+    left_out: Vec<KeptTerminal>,
+    unsure: Vec<String>,
 }
 
 /// Grava um salvo com os que podem ser salvos.
 fn store_set(shelf: &Shelf, described: Described, name: Option<String>) -> Result<Stored, String> {
-    let (mut terminals, mut saved, mut kept) = (Vec::new(), Vec::new(), Vec::new());
+    let open = described.len();
+    let (mut terminals, mut closable, mut held) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut left_out, mut unsure) = (Vec::new(), Vec::new());
     for (session, noted) in described {
+        let project = session.project;
         match noted {
-            Ok(terminal) => {
+            Noted::Sure(terminal) => {
                 terminals.push(terminal);
-                saved.push((session.pid, session.project));
+                closable.push((session.pid, project));
             }
-            Err(reason) => kept.push(KeptTerminal { project: session.project, reason }),
+            Noted::Doubtful(terminal, reason) => {
+                // sem conversa, abre um terminal novo: não há o que conferir
+                if terminal.session.is_some() && !session.starting {
+                    unsure.push(project.clone());
+                }
+                terminals.push(terminal);
+                held.push(KeptTerminal { project, reason });
+            }
+            Noted::Refused(reason) => left_out.push(KeptTerminal { project, reason }),
         }
     }
+    let reasons: Vec<&str> = left_out.iter().map(|k| k.reason.as_str()).collect();
+    diag_log(&format!("salvar terminais: {} de {open} no salvo; de fora: {reasons:?}", terminals.len()));
     if terminals.is_empty() {
         return Err(NOTHING.into());
     }
     let set = SaveSet::new(name, now_ms(), false, terminals);
     shelf.change(|saves| saves.with(set.clone()))?;
-    Ok(Stored { set, saved, kept })
+    Ok(Stored { set, closable, held, left_out, unsure })
 }
 
 pub(super) fn save(shelf: &Shelf, described: Described, name: Option<String>) -> Result<SaveResult, String> {
-    let stored = store_set(shelf, described, name)?;
-    Ok(SaveResult { saved: Some(SavedSet::from(&stored.set)), busy: Vec::new(), closed: 0, kept: stored.kept })
+    let Stored { set, left_out, unsure, .. } = store_set(shelf, described, name)?;
+    Ok(SaveResult { saved: Some(SavedSet::from(&set)), busy: Vec::new(), closed: 0, kept: left_out, unsure })
 }
 
 /// Projetos das IAs que trabalham ou esperam resposta.
@@ -140,12 +159,13 @@ pub(super) fn save_and_close(
 ) -> Result<SaveResult, String> {
     let busy = busy_projects(&described);
     if !force && !busy.is_empty() {
-        return Ok(SaveResult { saved: None, busy, closed: 0, kept: Vec::new() });
+        return Ok(SaveResult { saved: None, busy, closed: 0, kept: Vec::new(), unsure: Vec::new() });
     }
     let left_open = if force { HashSet::new() } else { unseen(&described) };
-    let Stored { set, saved, mut kept } = store_set(shelf, described, name)?;
+    let Stored { set, closable, held, left_out, unsure } = store_set(shelf, described, name)?;
+    let mut kept: Vec<KeptTerminal> = held.into_iter().chain(left_out).collect();
     let mut closed = 0;
-    for (pid, project) in saved {
+    for (pid, project) in closable {
         let held = if left_open.contains(&pid) {
             Some(UNSEEN)
         } else {
@@ -162,7 +182,7 @@ pub(super) fn save_and_close(
             }
         }
     }
-    Ok(SaveResult { saved: Some(SavedSet::from(&set)), busy: Vec::new(), closed, kept })
+    Ok(SaveResult { saved: Some(SavedSet::from(&set)), busy: Vec::new(), closed, kept, unsure })
 }
 
 /// O terminal da posição `at`, se falta. Os outros gastam antes o que já está aberto: de dois iguais com um
@@ -309,7 +329,11 @@ impl Recovery {
         described
             .into_iter()
             .map(|(session, noted)| {
-                let noted = noted.map(|saved| emptied(&session, saved));
+                let noted = match noted {
+                    Noted::Sure(saved) => Noted::Sure(emptied(&session, saved)),
+                    Noted::Doubtful(saved, reason) => Noted::Doubtful(emptied(&session, saved), reason),
+                    refused @ Noted::Refused(_) => refused,
+                };
                 (session, noted)
             })
             .collect()
@@ -340,8 +364,11 @@ impl Recovery {
         still_open: impl FnOnce() -> Vec<Saved>,
     ) -> Result<SaveResult, String> {
         let described = self.without_empty(described);
-        let noted: HashMap<u32, Saved> =
-            described.iter().filter_map(|(s, noted)| Some((s.pid, noted.as_ref().ok()?.clone()))).collect();
+        let sure = |(session, noted): &(TerminalSession, Noted)| match noted {
+            Noted::Sure(saved) => Some((session.pid, saved.clone())),
+            Noted::Doubtful(..) | Noted::Refused(_) => None,
+        };
+        let noted: HashMap<u32, Saved> = described.iter().filter_map(sure).collect();
         let mut closed = Vec::new();
         let close_noting = |pid| {
             let outcome = close(pid);

@@ -23,7 +23,7 @@ const same = (actual, expected) => assert.equal(JSON.stringify(actual), JSON.str
 const when = new Date(2026, 11, 25, 19, 41).getTime();
 const terminal = (project = 'api') => ({ provider: 'claude', account: null, project, cwd: `F:\\dev\\${project}`, title: null, lastActivity: null });
 const set = (more = {}) => ({ id: 'a', name: null, savedAt: when, automatic: false, terminals: [terminal()], ...more });
-const result = (more = {}) => ({ saved: set({ terminals: [terminal('a'), terminal('b'), terminal('c')] }), busy: [], closed: 0, kept: [], ...more });
+const result = (more = {}) => ({ saved: set({ terminals: [terminal('a'), terminal('b'), terminal('c')] }), busy: [], closed: 0, kept: [], unsure: [], ...more });
 
 test('nome: espaços, vazio, caracteres de controle e limite de 60', () => {
   assert.equal(S.cleanName('  Site da loja  '), 'Site da loja');
@@ -86,6 +86,13 @@ test('aviso de salvar: o que ficou aberto ou de fora', () => {
   assert.match(S.saveMessage(result({ kept: two }), 'save').text, /Não entraram no salvo:/);
 });
 
+test('aviso de salvar: conversa que pode ser outra', () => {
+  same(S.saveMessage(result({ unsure: ['infra', 'web'] }), 'save'), {
+    text: '3 terminais salvos. Ao abrir, confira a conversa: infra, web (pode ser outra da mesma pasta).',
+    problem: true,
+  });
+});
+
 test('aviso de salvar: nada salvo ou nada fechado', () => {
   same(S.saveMessage(result({ saved: null }), 'close'), { text: 'Nada foi salvo.', problem: true });
   const kept = [{ project: 'infra', reason: 'sem conversa' }];
@@ -105,7 +112,7 @@ test('aviso de abrir', () => {
 // ------------------------------------------------------------ salvar, esperar e cancelar
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
-const busy = () => ({ saved: null, busy: ['api'], closed: 0, kept: [] });
+const busy = () => ({ saved: null, busy: ['api'], closed: 0, kept: [], unsure: [] });
 const done = () => result({ closed: 3 });
 
 /** fluxo com o back-end e o relógio nas mãos do teste */

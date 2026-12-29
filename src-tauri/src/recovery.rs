@@ -214,12 +214,19 @@ fn in_projects(projects: &Path, file: &str) -> std::io::Result<bool> {
     Ok(false)
 }
 
+/// O que se guarda de um terminal quando o usuário manda salvar.
+#[derive(Debug)]
+enum Noted {
+    /// se sabe qual é a conversa: pode ser fechado
+    Sure(Saved),
+    /// entra no salvo, mas não é fechado, e por quê: a conversa dele pode ser outra, ou nem existir
+    Doubtful(Saved, String),
+    /// o app não saberia abri-lo de novo, e por quê
+    Refused(String),
+}
+
 /// A sessão no formato guardado, ou o motivo de não dar para guardar.
 fn note(session: &TerminalSession, conversation: Option<&Conversation>) -> Result<Saved, String> {
-    // ainda sem conversa: não há o que retomar
-    if session.starting {
-        return Err("ainda não começou".into());
-    }
     let profile = match session.account.as_deref() {
         None | Some("codex") => Some(0),
         Some(account) => account.strip_prefix("codex").and_then(|n| n.parse().ok()).filter(|n| (1..=3).contains(n)),
@@ -241,38 +248,30 @@ fn note(session: &TerminalSession, conversation: Option<&Conversation>) -> Resul
 /// As sessões abertas no formato guardado, para anotar de minuto em minuto.
 fn saved_sessions(sessions: Vec<TerminalSession>, rollouts: &mut Rollouts) -> Vec<Saved> {
     let codex = rollouts.conversations(&sessions);
-    sessions.iter().filter_map(|s| note(s, codex.get(&s.pid)).ok()).collect()
+    // o que ainda não começou não tem conversa para retomar
+    sessions.iter().filter(|s| !s.starting).filter_map(|s| note(s, codex.get(&s.pid)).ok()).collect()
 }
 
-/// Para salvar a pedido do usuário: cada sessão com o que se guarda dela, ou por que ela fica de fora.
-/// Sem saber ao certo qual é a conversa, o terminal fica: fechado, ela se perderia.
-fn describe(sessions: Vec<TerminalSession>, rollouts: &mut Rollouts) -> Vec<(TerminalSession, Result<Saved, String>)> {
-    let codex = rollouts.certain_conversations(&sessions);
-    let known = |s: &TerminalSession, saved: Saved| {
+/// Para salvar a pedido do usuário: cada sessão com o que se guarda dela. Todas as que o app sabe abrir
+/// entram, com a conversa mais provável. Sem saber ao certo qual é, o terminal não é fechado: ela se perderia.
+fn describe(sessions: Vec<TerminalSession>, rollouts: &mut Rollouts) -> Vec<(TerminalSession, Noted)> {
+    let (certain, likely) = (rollouts.certain_conversations(&sessions), rollouts.conversations(&sessions));
+    let noted = |s: &TerminalSession| match note(s, certain.get(&s.pid).or_else(|| likely.get(&s.pid))) {
+        Err(reason) => Noted::Refused(reason),
+        Ok(saved) if s.starting => Noted::Doubtful(saved, "ainda não começou".into()),
         // no Codex, o `resume <id>` sozinho não basta: outra conversa pode ter começado no mesmo terminal
-        let unsure = s.provider == Provider::Codex && !codex.contains_key(&s.pid);
-        match saved.session {
-            Some(_) if !unsure => Ok(saved),
-            _ => Err("a conversa ainda não foi identificada".to_string()),
+        Ok(saved) if saved.session.is_none() || (s.provider == Provider::Codex && !certain.contains_key(&s.pid)) => {
+            Noted::Doubtful(saved, "a conversa ainda não foi identificada".into())
         }
+        Ok(saved) => Noted::Sure(saved),
     };
-    sessions
-        .into_iter()
-        .map(|s| {
-            let noted = note(&s, codex.get(&s.pid)).and_then(|saved| known(&s, saved));
-            (s, noted)
-        })
-        .collect()
+    sessions.into_iter().map(|s| (noted(&s), s)).map(|(noted, s)| (s, noted)).collect()
 }
 
-/// O que já está aberto, para não abrir em dobro: conta também quem ainda pergunta algo antes de começar,
-/// se já veio com a conversa a continuar.
+/// O que já está aberto, para não abrir em dobro: conta também quem ainda pergunta algo antes de começar.
 fn open_now(sessions: Vec<TerminalSession>, rollouts: &mut Rollouts) -> Vec<Saved> {
-    let resuming = |s: TerminalSession| {
-        let starting = s.starting && s.resume.session_id.is_none();
-        TerminalSession { starting, ..s }
-    };
-    saved_sessions(sessions.into_iter().map(resuming).collect(), rollouts)
+    let started = |s: TerminalSession| TerminalSession { starting: false, ..s };
+    saved_sessions(sessions.into_iter().map(started).collect(), rollouts)
 }
 
 pub fn emit(app: &AppHandle) {

@@ -113,3 +113,21 @@ fn live_save_close_and_reopen() {
     }
     std::fs::remove_dir_all(&folder).unwrap();
 }
+
+/// Só lê os terminais abertos; o salvo vai para uma pasta temporária:
+/// `cargo test live_open_terminals_are_all_saved -- --ignored --nocapture`.
+#[test]
+#[ignore = "lê os terminais abertos"]
+fn live_open_terminals_are_all_saved() {
+    let sessions = crate::sessions::open_sessions(&mut sysinfo::System::new());
+    let open = sessions.len();
+    let folder = std::env::temp_dir().join(format!("ccu-todos-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let described = describe(sessions, &mut Rollouts::default());
+    let result = crate::recovery::actions::save(&Shelf::open(folder.join(SAVES_FILE)), described, None);
+    std::fs::remove_dir_all(&folder).unwrap();
+    let result = result.unwrap();
+    let saved = result.saved.unwrap().terminals.len();
+    println!("abertos {open}, salvos {saved}, de fora {}, a conferir {}", result.kept.len(), result.unsure.len());
+    assert_eq!(saved, open);
+}

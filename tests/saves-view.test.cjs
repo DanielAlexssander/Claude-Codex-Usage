@@ -156,7 +156,7 @@ async function mount({ sessions = [{ project: 'api' }], sets = [stored()], comma
   };
 }
 
-const busy = () => Promise.resolve({ saved: null, busy: ['api'], closed: 0, kept: [] });
+const busy = () => Promise.resolve({ saved: null, busy: ['api'], closed: 0, kept: [], unsure: [] });
 
 test('a caixa abre sempre desmarcada, e sem marcar o nome vai null', async () => {
   const h = await mount();
@@ -268,7 +268,7 @@ test('sem o evento, avisa e relê a lista depois de salvar, renomear e apagar', 
     commands: {
       rename_saved_terminals: ok,
       delete_saved_terminals: ok,
-      save_terminals: () => Promise.resolve({ saved: stored(), busy: [], closed: 0, kept: [] }),
+      save_terminals: () => Promise.resolve({ saved: stored(), busy: [], closed: 0, kept: [], unsure: [] }),
     },
   });
   assert.ok(h.notices.some(n => n.startsWith('Não foi possível acompanhar os salvos.')));
@@ -338,7 +338,7 @@ test('texto de sessão e de salvo sai escapado', async () => {
   const sets = [stored({ name: bad, terminals: [{ ...terminal(), project: bad, cwd: bad, title: bad }] })];
   const h = await mount({
     sets,
-    commands: { save_and_close_terminals: () => Promise.resolve({ saved: null, busy: [bad], closed: 0, kept: [] }) },
+    commands: { save_and_close_terminals: () => Promise.resolve({ saved: null, busy: [bad], closed: 0, kept: [], unsure: [] }) },
   });
   h.open(h.bar.show);
   await tick();

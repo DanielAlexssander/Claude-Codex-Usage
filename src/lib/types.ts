@@ -250,6 +250,8 @@ export interface SaveResult {
   busy: string[];
   closed: number;
   kept: KeptTerminal[];
+  /** projetos que entraram com a conversa mais provável, sem certeza de que é a deles */
+  unsure: string[];
 }
 /** resultado de abrir um salvo */
 export interface ReopenedSet {

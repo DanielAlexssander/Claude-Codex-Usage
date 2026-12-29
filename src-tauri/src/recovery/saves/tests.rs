@@ -2,7 +2,7 @@ use super::*;
 use crate::recovery::actions::{confirming_gone, reopen_set, resumable, save, save_and_close, SavedSet};
 use crate::recovery::codex::Rollouts;
 use crate::recovery::store::Store;
-use crate::recovery::{describe, open_now, saved_sessions, Recovery, FILE};
+use crate::recovery::{describe, open_now, saved_sessions, Noted, Recovery, FILE};
 use crate::sessions::{sample_session, Resume, TerminalSession, TerminalState, GONE};
 use std::path::PathBuf;
 
@@ -308,7 +308,7 @@ fn still(_: u32) -> Option<TerminalState> {
     Some(TerminalState::Idle)
 }
 
-fn described(sessions: Vec<TerminalSession>) -> Vec<(TerminalSession, Result<Saved, String>)> {
+fn described(sessions: Vec<TerminalSession>) -> Vec<(TerminalSession, Noted)> {
     describe(sessions, &mut Rollouts::default())
 }
 
@@ -333,7 +333,8 @@ fn a_busy_ai_stops_everything_unless_forced() {
     };
     let result = save_and_close(&shelf, described(sessions()), Some("tudo".into()), true, still, close).unwrap();
     assert_eq!((closed, result.closed, result.busy.len()), (vec![1, 2, 3], 3, 0));
-    assert_eq!(result.saved.unwrap().name.as_deref(), Some("tudo"));
+    let saved = result.saved.unwrap();
+    assert_eq!((saved.name.as_deref(), saved.terminals.len()), (Some("tudo"), 4), "o que nem começou também é salvo");
     assert_eq!((result.kept[0].project.as_str(), result.kept[0].reason.as_str()), ("projeto4", "ainda não começou"));
 }
 
@@ -381,7 +382,8 @@ fn a_codex_whose_conversation_is_unknown_stays_open() {
     let result = save_and_close(&dir.shelf(), described(sessions), None, false, still, close).unwrap();
 
     assert_eq!(closed, [2]);
-    assert_eq!(result.saved.unwrap().terminals.len(), 1);
+    assert_eq!(result.saved.unwrap().terminals.len(), 2, "só a conta que o app não abre fica fora");
+    assert!(result.unsure.is_empty(), "sem conversa não há o que conferir");
     let reasons: Vec<&str> = result.kept.iter().map(|k| k.reason.as_str()).collect();
     assert_eq!(reasons, ["a conversa ainda não foi identificada", "conta do Codex que o app não abre"]);
 }
@@ -432,10 +434,31 @@ fn saving_alone_closes_nothing_and_needs_something_to_save() {
     let result = save(&shelf, described(vec![claude(1, TerminalState::Working)]), None).unwrap();
     assert_eq!((result.closed, result.busy.len(), result.saved.unwrap().automatic), (0, 0, false));
 
-    let unsaveable = described(vec![terminal(1, Provider::Codex, None, TerminalState::Idle)]);
+    let unknown = TerminalSession { account: Some("conta-extra".into()), ..terminal(1, Provider::Codex, None, TerminalState::Idle) };
+    let unsaveable = described(vec![unknown]);
     assert_eq!(save(&shelf, unsaveable, None).err().as_deref(), Some("Nenhum terminal para salvar."));
     assert_eq!(save(&shelf, vec![], None).err().as_deref(), Some("Nenhum terminal para salvar."));
     assert_eq!(shelf.all().unwrap().list.len(), 1);
+}
+
+#[test]
+fn every_open_terminal_is_saved_even_if_nothing_was_asked_in_it() {
+    let dir = TempDir::new("todos");
+    let codex = |pid, account: &str| TerminalSession {
+        account: Some(account.into()),
+        ..terminal(pid, Provider::Codex, None, TerminalState::Idle)
+    };
+    let starting = TerminalSession { starting: true, ..terminal(33, Provider::Claude, None, TerminalState::Waiting) };
+    let mut sessions: Vec<TerminalSession> = (1..=30).map(|pid| claude(pid, TerminalState::Idle)).collect();
+    sessions.extend([codex(31, "codex"), codex(32, "codex1"), starting]);
+
+    let result = save(&dir.shelf(), described(sessions), None).unwrap();
+
+    assert_eq!((result.kept.len(), result.unsure.len()), (0, 0));
+    let stored = dir.shelf().all().unwrap().list[0].terminals.clone();
+    assert_eq!(stored.len(), 33, "sem limite de quantidade");
+    let empty: Vec<_> = stored[30..].iter().map(|s| (s.provider, s.profile, s.session.is_none())).collect();
+    assert_eq!(empty, [(Provider::Codex, 0, true), (Provider::Codex, 1, true), (Provider::Claude, 0, true)]);
 }
 
 #[test]
@@ -494,11 +517,15 @@ fn a_codex_without_a_conversation_makes_the_others_of_its_folder_doubtful() {
 
     let noted = described(sessions());
 
-    let known: Vec<Option<&str>> = noted.iter().map(|(_, n)| n.as_ref().ok().and_then(|s| s.session.as_deref())).collect();
+    let sure = |n: &Noted| if let Noted::Sure(s) = n { s.session.clone() } else { None };
+    let known: Vec<Option<String>> = noted.iter().map(|(_, n)| sure(n)).collect();
     // o 3 diz a conversa dele, mas "novo" ficou sem dono e também pode ser dele
-    assert_eq!(known[..4], [None, None, None, Some("outro")]);
+    assert_eq!(known[..4], [None, None, None, Some("outro".to_string())]);
     assert!(known[4].is_some() && known[5].is_some(), "todos com conversa: nada a duvidar");
-    assert_eq!(noted[0].1.as_ref().unwrap_err(), "a conversa ainda não foi identificada");
+    assert!(matches!(&noted[0].1, Noted::Doubtful(_, why) if why == "a conversa ainda não foi identificada"));
+    let result = save(&dir.shelf(), noted, None).unwrap();
+    assert_eq!((result.saved.unwrap().terminals.len(), result.kept.len()), (6, 0), "todos entram");
+    assert_eq!(result.unsure, ["projeto3"]);
     // a anotação de minuto em minuto continua como era
     let annotated = saved_sessions(sessions(), &mut Rollouts::default());
     assert_eq!(annotated.len(), 6);
@@ -517,7 +544,7 @@ fn a_claude_without_a_conversation_id_is_not_closed() {
 
     let result = save_and_close(&dir.shelf(), described(sessions), None, true, still, close).unwrap();
 
-    assert_eq!((closed, result.saved.unwrap().terminals.len()), (vec![2], 1));
+    assert_eq!((closed, result.saved.unwrap().terminals.len()), (vec![2], 2));
     assert_eq!(result.kept[0].reason, "a conversa ainda não foi identificada");
 }
 
@@ -740,13 +767,13 @@ fn only_what_is_missing_is_opened_and_the_save_stays() {
 }
 
 #[test]
-fn a_terminal_still_asking_something_counts_as_open_if_it_resumes_a_conversation() {
+fn a_terminal_still_asking_something_counts_as_open() {
     let starting = |conversation| {
         let asking = terminal(1, Provider::Claude, conversation, TerminalState::Waiting);
         TerminalSession { starting: true, ..asking }
     };
     let open = open_now(vec![starting(Some("a")), starting(None)], &mut Rollouts::default());
-    assert_eq!(ids(&open), ["a"]);
+    assert_eq!(ids(&open), ["a", "-"]);
 }
 
 #[test]

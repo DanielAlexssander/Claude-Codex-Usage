@@ -259,6 +259,7 @@ mod tests {
     }
 
     /// O que iria para o salvo de cada terminal aberto `(começou, resume)`, com esses registros na pasta.
+    /// Só os que podem ser fechados; `None` nos que ficam em dúvida.
     fn saved_ids(name: &str, open: &[(i64, Option<&str>)], written: &[&str]) -> Vec<Option<String>> {
         let home = home_with(name, written);
         let sessions = open.iter().zip(1..).map(|(&(started, resumed), pid)| {
@@ -266,7 +267,7 @@ mod tests {
         });
         let noted = crate::recovery::describe(sessions.collect(), &mut Rollouts::default());
         std::fs::remove_dir_all(&home).unwrap();
-        noted.into_iter().map(|(_, n)| n.ok().and_then(|s| s.session)).collect()
+        noted.into_iter().map(|(_, n)| if let crate::recovery::Noted::Sure(s) = n { s.session } else { None }).collect()
     }
 
     fn some(ids: &[&str]) -> Vec<Option<String>> {
