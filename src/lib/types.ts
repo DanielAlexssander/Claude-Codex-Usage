@@ -278,6 +278,8 @@ export interface TerminalSession {
   answeredAt: number | null;
   /** ms epoch de quando o uso da conta volta; só no Claude com o uso esgotado */
   resetsAt: number | null;
+  /** com o uso esgotado, o Claude vai continuar sozinho quando ele voltar; sempre falso no Codex */
+  continues: boolean;
   /** ms epoch */
   startedAt: number | null;
   /** linha de atividade, ex.: "Working (12s • esc to interrupt)" */

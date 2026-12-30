@@ -30,6 +30,9 @@ const CLAUDE_SPINNER: &[char] = &['✢', '✳', '✶', '✻', '✽', '·', '*'];
 /// `✻ Baked for 52s · 3 shells still running`.
 const CLAUDE_STILL_RUNNING: &str = " still running";
 
+/// No rodapé do Claude, enquanto ele espera o uso da conta voltar: `Continuing automatically at 4:10am`.
+const CLAUDE_CONTINUES: &str = "Continuing automatically at ";
+
 /// Os indicadores giratórios do Codex são caracteres braille.
 fn is_spinner(c: char) -> bool {
     ('\u{2800}'..='\u{28FF}').contains(&c)
@@ -132,6 +135,12 @@ pub fn claude_state(base: TerminalState, lines: &[String]) -> TerminalState {
     } else {
         base
     }
+}
+
+/// Sem uso, o Claude mostra que vai continuar sozinho. A frase pode ser só citada na tela: vale apenas
+/// para uma conversa que se sabe parada pelo limite.
+pub fn claude_will_continue(lines: &[String]) -> bool {
+    any_line(lines, |l| l.contains(CLAUDE_CONTINUES))
 }
 
 pub fn codex_activity(lines: &[String]) -> Option<String> {
@@ -297,6 +306,14 @@ mod tests {
         assert_eq!(state("api", &writing, true), TerminalState::Idle, "sem girador, terminou");
         assert_eq!(state("⠼ api", &writing, false), TerminalState::Idle, "carregando os servidores MCP");
         assert_eq!(codex_state(Some("⠼ api"), None, true), TerminalState::Unknown);
+    }
+
+    #[test]
+    fn claude_shows_that_it_will_continue() {
+        assert!(claude_will_continue(&lines(&["────", "❯ ", "────", "  Continuing automatically at 4:10am"])));
+        for other in ["  ⎿  Usage limit reset · Continuing automatically", "  ? for shortcuts"] {
+            assert!(!claude_will_continue(&lines(&[other])), "{other}");
+        }
     }
 
     #[test]

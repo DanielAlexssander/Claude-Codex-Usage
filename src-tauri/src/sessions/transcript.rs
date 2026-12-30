@@ -3,7 +3,10 @@
 //! O estado do arquivo de sessão não basta para saber se uma tarefa terminou: o Claude também fica
 //! "ocupado" sozinho, ao compactar a conversa de um terminal parado. Isso não gera resposta.
 
+mod notice;
+
 use crate::terminal::SessionId;
+use notice::Notice;
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::fs::File;
@@ -33,14 +36,18 @@ struct QuotaLimits {
     resets_at: Option<i64>,
 }
 
+/// `type` da linha que o Claude Code escreve a cada pedido que envia à IA.
+const REQUEST: &str = "api-request";
 /// `apiError` da mensagem que o próprio Claude Code escreve quando o uso da conta acaba.
 const LIMIT_REACHED: &str = "usage_limit_reached";
 
 /// O uso acabou no meio da conversa, e nada foi respondido depois.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Limit {
     /// ms epoch de quando o uso volta, se informado
     pub resets_at: Option<i64>,
+    /// ms epoch de quando o Claude avisou que vai continuar sozinho, se isso ainda vale
+    pub scheduled_at: Option<i64>,
 }
 
 /// Como a conversa está no registro.
@@ -49,6 +56,8 @@ pub struct Last {
     /// ms epoch da última resposta da IA
     pub answered: Option<i64>,
     pub limit: Option<Limit>,
+    /// depois do limite já houve outro pedido à IA, que ainda não foi recusado nem respondido
+    pub asked_again: bool,
 }
 
 struct Known {
@@ -107,8 +116,8 @@ fn last_answer(path: &Path) -> io::Result<Last> {
     let limit = start.saturating_sub(MAX_READ);
     // começo de uma linha cortada pelo pedaço já lido
     let mut rest: Vec<u8> = Vec::new();
-    // o aviso de que o uso acabou não é uma resposta: a procura continua atrás dele
-    let mut limit_seen = None;
+    // os avisos sobre o uso não são uma resposta: a procura continua atrás deles
+    let mut usage = Usage::default();
     while start > limit {
         let size = CHUNK.min(start - limit);
         start -= size;
@@ -119,34 +128,87 @@ fn last_answer(path: &Path) -> io::Result<Last> {
         // a primeira linha pode estar pela metade, menos no começo do arquivo
         let complete = if start == 0 { 0 } else { chunk.iter().position(|&b| b == b'\n').map_or(chunk.len(), |at| at + 1) };
         for line in chunk[complete..].rsplit(|&b| b == b'\n') {
-            match answer(line) {
-                Some(Answer::Limited(limit)) => limit_seen = limit_seen.or(Some(limit)),
-                Some(Answer::At(at)) => return Ok(Last { answered: Some(at), limit: limit_seen }),
+            match event(line) {
+                Some(Event::Answered(at)) => return Ok(usage.last(Some(at))),
+                Some(Event::Usage(older)) => usage = usage.after(older),
                 None => {}
             }
         }
         chunk.truncate(complete);
         rest = chunk;
     }
-    Ok(Last { answered: None, limit: limit_seen })
+    Ok(usage.last(None))
 }
 
-enum Answer {
-    At(i64),
-    Limited(Limit),
+/// O que o registro diz do uso depois da última resposta, juntado do mais novo para o mais antigo.
+#[derive(Clone, Copy, Default)]
+struct Usage {
+    limited: bool,
+    resets_at: Option<i64>,
+    /// `Some(None)`: a continuação foi cancelada
+    schedule: Option<Option<i64>>,
+    /// o uso voltou: o que veio antes não vale mais
+    over: bool,
+    /// houve um pedido depois do limite
+    asked_again: bool,
 }
 
-fn answer(line: &[u8]) -> Option<Answer> {
-    let line: Line = serde_json::from_slice(line).ok()?;
-    if line.r#type != "assistant" || line.is_sidechain {
+impl Usage {
+    /// Com mais um registro, mais antigo que os anteriores: em caso de conflito, vale o mais novo.
+    fn after(self, older: UsageEvent) -> Self {
+        if self.over {
+            return self;
+        }
+        match older {
+            UsageEvent::Reached { resets_at } => Usage { limited: true, resets_at: self.resets_at.or(resets_at), ..self },
+            UsageEvent::Notice(Notice::Scheduled { said_at, resets_at }) => Usage {
+                limited: true,
+                resets_at: self.resets_at.or(resets_at),
+                schedule: self.schedule.or(Some(Some(said_at))),
+                ..self
+            },
+            UsageEvent::Notice(Notice::Cancelled) => Usage { schedule: self.schedule.or(Some(None)), ..self },
+            UsageEvent::Notice(Notice::Over) => Usage { over: true, ..self },
+            UsageEvent::Asked => Usage { asked_again: self.asked_again || !self.limited, ..self },
+        }
+    }
+
+    fn last(self, answered: Option<i64>) -> Last {
+        let limit = self.limited.then_some(Limit { resets_at: self.resets_at, scheduled_at: self.schedule.flatten() });
+        Last { answered, limit, asked_again: self.asked_again && self.limited }
+    }
+}
+
+enum UsageEvent {
+    /// um pedido foi recusado por falta de uso
+    Reached { resets_at: Option<i64> },
+    Notice(Notice),
+    /// um pedido foi enviado à IA
+    Asked,
+}
+
+enum Event {
+    Answered(i64),
+    Usage(UsageEvent),
+}
+
+fn event(bytes: &[u8]) -> Option<Event> {
+    let line: Line = serde_json::from_slice(bytes).ok()?;
+    if line.is_sidechain {
         return None;
+    }
+    if line.r#type == REQUEST {
+        return Some(Event::Usage(UsageEvent::Asked));
+    }
+    if line.r#type != "assistant" {
+        return notice::read(&line.r#type, bytes).map(|n| Event::Usage(UsageEvent::Notice(n)));
     }
     if line.api_error.as_deref() == Some(LIMIT_REACHED) {
         let resets_at = line.quota_limits.and_then(|q| q.resets_at).map(|secs| secs.saturating_mul(1000));
-        return Some(Answer::Limited(Limit { resets_at }));
+        return Some(Event::Usage(UsageEvent::Reached { resets_at }));
     }
     let at = chrono::DateTime::parse_from_rfc3339(line.timestamp.as_deref()?).ok()?;
-    Some(Answer::At(at.timestamp_millis()))
+    Some(Event::Answered(at.timestamp_millis()))
 }
 
 #[cfg(test)]

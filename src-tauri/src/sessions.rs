@@ -6,7 +6,8 @@ use crate::credentials::claude_config_dirs;
 use crate::hosted;
 use crate::screen_reader::{self, HelperProcess, ScreenReader};
 use crate::screen_rules::{
-    claude_activity, claude_state, claude_status_state, codex_activity, codex_state, codex_title, shows_options,
+    claude_activity, claude_state, claude_status_state, claude_will_continue, codex_activity, codex_state, codex_title,
+    shows_options,
 };
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
@@ -88,6 +89,8 @@ pub struct TerminalSession {
     pub answered_at: Option<i64>,
     /// ms epoch de quando o uso da conta volta, se `Limited` e informado (só no Claude)
     pub resets_at: Option<i64>,
+    /// `Limited`, mas o Claude vai continuar sozinho quando o uso voltar (o Codex não faz isso)
+    pub continues: bool,
     pub started_at: Option<i64>,
     pub activity: Option<String>,
     pub screen: Option<TerminalScreen>,
@@ -288,6 +291,7 @@ fn claude_session(file: ClaudeFile, proc: &ProcInfo) -> TerminalSession {
         state_since: file.status_updated_at,
         answered_at: None,
         resets_at: None,
+        continues: false,
         started_at: file.started_at,
         activity: None,
         screen: None,
@@ -328,6 +332,7 @@ fn codex_session(pid: u32, proc: &ProcInfo) -> TerminalSession {
         state_since: None,
         answered_at: None,
         resets_at: None,
+        continues: false,
         started_at: i64::try_from(proc.started_secs).ok().map(|s| s * 1000),
         activity: None,
         screen: None,
@@ -596,16 +601,15 @@ impl Reading {
         (self.with_answers(with_windows(sessions, &statuses)), windows)
     }
 
-    /// Quando a IA de cada terminal respondeu pela última vez. Trabalhando, o registro muda o tempo todo
-    /// e só interessa no fim.
+    /// O que o registro de cada conversa do Claude diz. Trabalhando também: sem uso e com ajudantes em
+    /// segundo plano, ele continua "ocupado" até o uso voltar.
     fn with_answers(&mut self, sessions: Vec<TerminalSession>) -> Vec<TerminalSession> {
         let ids: Vec<&str> = sessions.iter().filter_map(|s| s.resume.session_id.as_deref()).collect();
         self.transcripts.keep_only(&ids);
         let projects: Vec<PathBuf> = claude_config_dirs().iter().map(|d| d.join("projects")).collect();
         let mut last = |s: &TerminalSession| {
             let id = s.resume.session_id.as_deref()?;
-            let at_rest = s.provider == Provider::Claude && s.state != TerminalState::Working;
-            at_rest.then(|| self.transcripts.last(&projects, id)).flatten()
+            (s.provider == Provider::Claude).then(|| self.transcripts.last(&projects, id)).flatten()
         };
         let now = chrono::Utc::now().timestamp_millis();
         sessions
@@ -618,10 +622,25 @@ impl Reading {
     }
 }
 
-/// A sessão parada, com o que o registro diz dela. O uso que já voltou não prende mais o terminal.
+/// O Claude leva até um minuto e meio para continuar depois que o uso volta.
+const RESUMES_WITHIN_MS: i64 = 3 * 60 * 1000;
+
+/// A sessão com o que o registro diz dela. O uso que já voltou não prende mais o terminal.
 fn with_last(session: TerminalSession, last: transcript::Last, now: i64) -> TerminalSession {
-    let limit = last.limit.filter(|l| l.resets_at.is_none_or(|at| at > now));
+    // quem agendou foi o processo: numa conversa retomada em outro, o aviso antigo não vale
+    let noted = |l: &transcript::Limit| l.scheduled_at.is_some_and(|at| session.started_at.is_none_or(|start| at >= start));
+    // com ajudantes em segundo plano o Claude não grava o aviso: só o rodapé diz que vai continuar
+    let shown = session.screen.as_ref().map(line_texts).is_some_and(|l| claude_will_continue(&l));
+    let scheduled = |l: &transcript::Limit| shown || noted(l);
+    let grace = |l: &transcript::Limit| if scheduled(l) { RESUMES_WITHIN_MS } else { 0 };
+    let working = session.state == TerminalState::Working;
+    let limit = last.limit.filter(|l| l.resets_at.is_none_or(|at| at + grace(l) > now) && !(working && last.asked_again));
+    if working && limit.is_none() {
+        return session;
+    }
     TerminalSession {
+        continues: limit.as_ref().is_some_and(scheduled),
+        activity: session.activity.filter(|_| limit.is_none()),
         answered_at: last.answered,
         state: if limit.is_some() { TerminalState::Limited } else { session.state },
         resets_at: limit.and_then(|l| l.resets_at),

@@ -206,6 +206,7 @@ mod tests {
             state_since: None,
             answered_at: None,
             resets_at: None,
+            continues: false,
             starting: false,
             started_at: Some(started),
             activity: None,

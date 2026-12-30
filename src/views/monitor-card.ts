@@ -20,8 +20,14 @@ export const STATES: Record<TerminalState, { label: string; icon: string }> = {
 
 const DONE = { label: "Terminou", icon: icon(`<path d="M3 8.6l3.4 3.4L13 4.6" ${STROKE} stroke-width="2.4"/>`) };
 const DONE_HINT = "Terminou a tarefa. Clique para ver o que foi feito.";
-const limitHint = (resetsAt: number | null) =>
-  resetsAt ? `O uso da conta acabou. Volta ${when(new Date(resetsAt))}.` : "O uso da conta acabou.";
+const CONTINUES = { label: "Continua sozinho", icon: icon(`<circle cx="8" cy="8" r="5.8" ${STROKE}/><path d="M8 4.8V8l2.2 1.6" ${STROKE}/>`) };
+const continues = (s: TerminalSession) => s.state === "limited" && s.continues;
+
+function limitHint(s: TerminalSession): string {
+  const back = s.resetsAt ? when(new Date(s.resetsAt)) : "";
+  if (continues(s)) return `O uso da conta acabou. O Claude continua a tarefa sozinho ${back || "quando ele voltar"}.`;
+  return back ? `O uso da conta acabou. Volta ${back}.` : "O uso da conta acabou.";
+}
 
 export interface Card {
   el: HTMLElement;
@@ -114,16 +120,18 @@ export function createCard({ cursor = false, live }: CardOptions = {}): Card {
   }
 
   function drawState(s: TerminalSession, done: boolean) {
-    const info = done ? DONE : (STATES[s.state] ?? STATES.unknown);
-    if (el.dataset.state !== s.state || el.hasAttribute("data-done") !== done) {
+    const scheduled = continues(s);
+    const info = done ? DONE : scheduled ? CONTINUES : (STATES[s.state] ?? STATES.unknown);
+    if (el.dataset.state !== s.state || el.hasAttribute("data-done") !== done || el.hasAttribute("data-continues") !== scheduled) {
       el.dataset.state = s.state;
       el.toggleAttribute("data-done", done);
+      el.toggleAttribute("data-continues", scheduled);
       $(".tc-ic").innerHTML = info.icon;
       setText($(".tc-label"), info.label);
     }
     setText($(".tc-since"), s.stateSince ? ago(s.stateSince) : "");
     const busy = !live && s.state === "working" && !!s.activity;
-    const hint = done ? DONE_HINT : s.state === "limited" ? limitHint(s.resetsAt) : busy ? s.activity! : "";
+    const hint = done ? DONE_HINT : s.state === "limited" ? limitHint(s) : busy ? s.activity! : "";
     activity.hidden = !hint;
     setText(activity, hint);
     el.setAttribute("aria-label", `${s.project}, ${s.provider === "codex" ? "Codex" : "Claude"}, ${info.label}`);

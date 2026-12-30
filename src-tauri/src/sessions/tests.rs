@@ -276,6 +276,47 @@ fn skips_processes_started_by_the_app_itself() {
     assert_eq!(found.iter().map(|s| s.pid).collect::<Vec<_>>(), [33]);
 }
 
+// ---------------- uso esgotado ----------------
+
+#[test]
+fn a_scheduled_task_waits_for_the_usage_and_then_resumes() {
+    use transcript::{Last, Limit};
+    const RESETS: i64 = 1_000_000;
+    let read = |scheduled_at: Option<i64>, now: i64| {
+        let limit = Some(Limit { resets_at: Some(RESETS), scheduled_at });
+        let got = with_last(session(Provider::Claude, TerminalState::Idle), Last { answered: Some(5), limit, asked_again: false }, now);
+        (got.state, got.continues, got.resets_at)
+    };
+    use TerminalState::{Idle, Limited};
+    assert_eq!(read(Some(10), 20), (Limited, true, Some(RESETS)));
+    assert_eq!(read(None, 20), (Limited, false, Some(RESETS)), "sem uso, mas não continua sozinho");
+    assert_eq!(read(Some(0), 20), (Limited, false, Some(RESETS)), "agendado por um processo que já fechou");
+
+    assert_eq!(read(Some(10), RESETS + 90_000), (Limited, true, Some(RESETS)), "o Claude ainda vai continuar");
+    assert_eq!(read(Some(10), RESETS + RESUMES_WITHIN_MS), (Idle, false, None), "não continuou");
+    assert_eq!(read(None, RESETS), (Idle, false, None));
+}
+
+#[test]
+fn a_busy_claude_without_usage_is_not_working() {
+    use transcript::{Last, Limit};
+    let read = |footer: &str, asked_again: bool, now: i64| {
+        let busy = TerminalSession {
+            activity: Some("2 agents".into()),
+            screen: snapshot("", &["> ", footer]).screen,
+            ..session(Provider::Claude, TerminalState::Working)
+        };
+        let limit = Some(Limit { resets_at: Some(1_000), scheduled_at: None });
+        let got = with_last(busy, Last { answered: Some(5), limit, asked_again }, now);
+        (got.state, got.continues, got.activity.is_some())
+    };
+    use TerminalState::{Limited, Working};
+    assert_eq!(read("", false, 20), (Limited, false, false));
+    assert_eq!(read("  Continuing automatically at 4:10am", false, 20), (Limited, true, false));
+    assert_eq!(read("", true, 20), (Working, false, true), "um pedido novo está em andamento");
+    assert_eq!(read("", false, 1_000), (Working, false, true), "o uso já voltou");
+}
+
 // ---------------- junção com a tela ----------------
 
 fn session(provider: Provider, state: TerminalState) -> TerminalSession {
@@ -292,6 +333,7 @@ fn session(provider: Provider, state: TerminalState) -> TerminalSession {
         state_since: None,
         answered_at: None,
         resets_at: None,
+        continues: false,
         starting: false,
         started_at: Some(1),
         activity: None,

@@ -427,6 +427,22 @@ body.view-monitor #app {
   font-weight: 600;
 }
 
+/* sem uso, mas o Claude continua sozinho: não há nada a fazer, então não é um alerta */
+.tc[data-continues] {
+  border-color: var(--mon-claude);
+}
+.tc[data-continues] .tc-hd {
+  background: color-mix(in srgb, var(--mon-claude) 14%, transparent);
+}
+.tc[data-continues] .tc-state {
+  background: var(--mon-claude);
+  color: #1f201c;
+}
+.tc[data-continues] .tc-activity {
+  background: color-mix(in srgb, var(--mon-claude) 12%, transparent);
+  color: var(--text-1);
+}
+
 /* terminou e ainda não foi visto: chama, mas abaixo de quem espera uma resposta */
 .tc[data-done] {
   border-color: var(--good);

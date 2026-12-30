@@ -73,7 +73,7 @@ fn running_out_of_usage_is_not_an_answer() {
     // como o Claude Code grava: o aviso, uma informação e o pedido de continuar que ele deixa pronto
     let stopped = task.clone() + &reached + &line("system", "2026-12-24T04:13:37Z", "") + &line("user", "2026-12-24T04:13:38Z", ",\"isMeta\":true");
     projects.write(&stopped);
-    let limited = Last { answered: Some(ms(FIRST)), limit: Some(Limit { resets_at: Some(1_798_088_400_000) }) };
+    let limited = Last { answered: Some(ms(FIRST)), limit: Some(Limit { resets_at: Some(1_798_088_400_000), scheduled_at: None }), asked_again: false };
     assert_eq!(projects.last(&mut transcripts), limited);
 
     projects.write(&reached);
@@ -81,11 +81,71 @@ fn running_out_of_usage_is_not_an_answer() {
 
     let next = "2026-12-24T06:00:00Z";
     projects.write(&(stopped + &line("assistant", next, "")));
-    assert_eq!(projects.last(&mut transcripts), Last { answered: Some(ms(next)), limit: None }, "voltou a responder");
+    assert_eq!(projects.last(&mut transcripts), Last { answered: Some(ms(next)), ..Last::default() }, "voltou a responder");
 
     // um ajudante sem uso não para a conversa, e outro erro da API não é falta de uso
     projects.write(&(task + &line("assistant", next, ",\"isSidechain\":true,\"apiError\":\"usage_limit_reached\"") + &limit("")));
     assert_eq!(projects.last(&mut transcripts).limit, None);
+}
+
+/// Perto do limite o Claude responde normalmente e só depois agenda a continuação, sem erro nenhum.
+#[test]
+fn a_task_scheduled_to_continue_has_not_ended() {
+    let projects = Projects::new("continua");
+    let mut transcripts = Transcripts::default();
+    let said = "2026-12-30T00:32:55.335Z";
+    let notice = |time: &str, text: &str| line("system", time, &format!(",\"subtype\":\"informational\",\"content\":\"{text}\""));
+    let answered = line("assistant", FIRST, "");
+    let scheduled = answered.clone()
+        + &line("system", said, ",\"subtype\":\"stop_hook_summary\"")
+        + &notice(said, "Usage limit reached · set to continue automatically at 11:10pm")
+        + &line("system", said, ",\"subtype\":\"turn_duration\"");
+    projects.write(&scheduled);
+    let last = projects.last(&mut transcripts);
+    let limit = last.limit.expect("a tarefa parou no meio");
+    assert_eq!((last.answered, limit.scheduled_at), (Some(ms(FIRST)), Some(ms(said))));
+    assert!(limit.resets_at.is_some_and(|at| at > ms(said) - 600_000), "a hora do aviso, no fuso do computador");
+
+    let cancelled = scheduled.clone() + &notice("2026-12-30T00:38:21Z", "Automatic continue cancelled · /rate-limit-options to wait again");
+    projects.write(&cancelled);
+    assert_eq!(projects.last(&mut transcripts).limit, Some(Limit { scheduled_at: None, ..limit }), "sem uso, mas não continua");
+
+    // pedido de novo pelo menu, e mais um pedido recusado depois
+    let menu = "2026-12-30T00:39:49Z";
+    let asked = ",\"message\":{\"content\":\"<local-command-stdout>Claude Code will continue automatically at 11:10pm. Keep this session open\"}";
+    let refused = ",\"apiError\":\"usage_limit_reached\",\"quotaLimits\":{\"resetsAt\":1798088400}";
+    let again = cancelled + &line("user", menu, asked) + &line("assistant", "2026-12-30T00:40:27Z", refused);
+    projects.write(&again);
+    let expected = Limit { resets_at: Some(1_798_088_400_000), scheduled_at: Some(ms(menu)) };
+    assert_eq!(projects.last(&mut transcripts).limit, Some(expected));
+
+    let back = again + &notice("2026-12-30T02:11:27Z", "Usage limit reset · Continuing automatically");
+    projects.write(&back);
+    assert_eq!(projects.last(&mut transcripts), Last { answered: Some(ms(FIRST)), ..Last::default() }, "o uso voltou");
+
+    projects.write(&(scheduled + &line("assistant", "2026-12-30T00:50:00Z", "")));
+    assert_eq!(projects.last(&mut transcripts).limit, None, "respondeu depois");
+}
+
+/// Com ajudantes em segundo plano, o Claude fica "ocupado" sem uso e não grava que vai continuar.
+#[test]
+fn a_request_after_the_limit_means_it_is_working_again() {
+    let projects = Projects::new("pedido");
+    let mut transcripts = Transcripts::default();
+    let at = "2026-12-30T03:39:08Z";
+    let request = line("api-request", at, ",\"querySource\":\"repl_main_thread\"");
+    let refused = line("assistant", at, ",\"apiError\":\"usage_limit_reached\",\"quotaLimits\":{\"resetsAt\":1798614600}");
+    let helper = line("user", "2026-12-30T03:41:25Z", ",\"message\":{\"content\":\"<task-notification>\"}");
+    let stopped = line("assistant", FIRST, "") + &request + &refused + &line("system", at, ",\"subtype\":\"turn_duration\"") + &helper;
+    projects.write(&stopped);
+    let last = projects.last(&mut transcripts);
+    assert_eq!((last.limit.and_then(|l| l.resets_at), last.asked_again), (Some(1_798_614_600_000), false));
+
+    let trying = stopped + &request;
+    projects.write(&trying);
+    assert!(projects.last(&mut transcripts).asked_again);
+    projects.write(&(trying + &refused));
+    assert!(!projects.last(&mut transcripts).asked_again, "recusado de novo");
 }
 
 #[test]
@@ -99,6 +159,14 @@ fn only_conversation_ids_become_file_names() {
     assert!(projects.read(&mut transcripts).is_some());
     transcripts.keep_only(&[]);
     assert!(transcripts.known.is_empty());
+}
+
+/// O que se lê de uma conversa de verdade (só leitura; o arquivo tem o nome da conversa):
+/// `CCU_LIVE_FILE=<conversa.jsonl> cargo test live_last_of_a_conversation -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn live_last_of_a_conversation() {
+    println!("{:?}", last_answer(Path::new(&std::env::var("CCU_LIVE_FILE").unwrap())).unwrap());
 }
 
 /// Dois Claudes de verdade na mesma pasta, em janelas que o próprio teste abre. O primeiro recebe pedidos
