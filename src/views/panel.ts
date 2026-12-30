@@ -40,7 +40,7 @@ const TABS: { id: Tab; label: string; icon: string; codexOnly?: boolean }[] = [
 
 export function mountPanel(root: HTMLElement) {
   root.innerHTML = `
-  <div class="panel overview" id="panel">
+  <div class="panel" id="panel">
     <header class="hd">
       <div class="brand">
         <div class="brand-claude">${claudeMark()}</div>
@@ -132,7 +132,6 @@ export function mountPanel(root: HTMLElement) {
     root.querySelectorAll<HTMLElement>(".tab").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === t)));
     root.querySelectorAll<HTMLElement>(".pane").forEach((p) => p.classList.toggle("active", p.dataset.pane === t));
     $("#tab-ind").style.transform = `translateX(${idx * 100}%)`;
-    panel.classList.toggle("overview", t === "overview");
     scroller().scrollTop = 0;
     island.setTab(t === "overview");
   }

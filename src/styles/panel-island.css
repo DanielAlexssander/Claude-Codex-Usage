@@ -182,8 +182,10 @@
   gap: 10px;
   padding: var(--near) 10px 78px;
   scrollbar-width: none;
+  /* o espaço da ilha abre e fecha junto com ela */
+  transition: padding 0.34s cubic-bezier(0.4, 0, 0.2, 1);
 }
-[data-panel="island"][data-island-open="auto"] .overview .stage { --near: calc(var(--pi-open-h) + 22px); }
+[data-panel="island"] .pi-room .stage { --near: calc(var(--pi-open-h) + 22px); transition: padding 0.4s var(--ease-out); }
 [data-panel="island"] .stage > * { flex: none; }
 [data-panel="island"] .stage > :is(.acct, .banner, .lost, .svc) { margin: 0; }
 [data-panel="island"] .body { padding: 0; overflow: visible; }
@@ -193,7 +195,7 @@
 [data-panel="island"][data-provider="claude"] .acct { order: 1; }
 [data-panel="island"] .ft { order: 2; }
 /* a ilha aberta já mostra esses dois números */
-[data-panel="island"][data-island-open="auto"] .overview .mini-usage { display: none; }
+[data-panel="island"] .pi-room .mini-usage { display: none; }
 /* o conteúdo some aos poucos embaixo da ilha e das abas */
 [data-panel="island"] .panel::before, [data-panel="island"] .panel::after {
   content: "";

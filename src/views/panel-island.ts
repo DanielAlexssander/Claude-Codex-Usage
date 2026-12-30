@@ -19,11 +19,22 @@ export interface IslandState {
   mode: Settings["panelIslandOpen"];
   overview: boolean;
   atTop: boolean;
-  /** escolha do usuário ao clicar; `null` = segue a regra */
-  override: boolean | null;
+  /** aberta com um clique por cima da lista */
+  peek: boolean;
+  /** encolhida com um clique no começo da Visão geral */
+  collapsed: boolean;
 }
 
-export const isIslandOpen = (s: IslandState): boolean => s.override ?? (s.mode === "auto" && s.overview && s.atTop);
+/** A lista reserva o espaço da ilha aberta. Não depende da rolagem: mudar no meio dela faria a lista pular. */
+export const hasIslandRoom = (s: IslandState): boolean => s.mode === "auto" && s.overview && !s.collapsed;
+export const isIslandOpen = (s: IslandState): boolean => s.peek || (hasIslandRoom(s) && s.atTop);
+
+/** O que um clique na pílula muda. */
+export function togglePill(s: IslandState): Partial<IslandState> {
+  if (s.peek) return { peek: false };
+  if (isIslandOpen(s)) return { collapsed: true };
+  return s.collapsed && s.atTop ? { collapsed: false } : { peek: true };
+}
 
 /** O limite em destaque fica no anel de fora, no número grande e na pílula fechada. */
 export const metricOrder = (main: Metric): Metric[] => (main === "seven_day" ? ["seven_day", "five_hour"] : ["five_hour", "seven_day"]);
@@ -95,12 +106,13 @@ export function mountPanelIsland(host: HTMLElement, scroller: HTMLElement, refre
       <div class="pi-foot"><span></span><button type="button" class="pi-refresh" title="Atualizar agora (Ctrl+R)" aria-label="Atualizar agora">${REFRESH}</button></div></div>`;
   const find = <T extends HTMLElement>(sel: string) => host.querySelector<T>(sel)!;
   const pill = find<HTMLButtonElement>(".pi-pill"), full = find(".pi-full"), main = find(".pi-main"), foot = find(".pi-foot span");
-  let state: IslandState = { mode: "auto", overview: true, atTop: true, override: null };
+  let state: IslandState = { mode: "auto", overview: true, atTop: true, peek: false, collapsed: false };
   let entering = false;
 
   function sync() {
     const open = !entering && isIslandOpen(state);
     host.parentElement?.classList.toggle("pi-open", open);
+    host.parentElement?.classList.toggle("pi-room", hasIslandRoom(state));
     full.inert = !open;
     pill.setAttribute("aria-expanded", String(open));
     pill.title = open ? "Encolher a ilha" : "Abrir a ilha";
@@ -110,13 +122,13 @@ export function mountPanelIsland(host: HTMLElement, scroller: HTMLElement, refre
     sync();
   };
 
-  pill.addEventListener("click", () => set({ override: !isIslandOpen(state) }));
+  pill.addEventListener("click", () => set(togglePill(state)));
   find(".pi-refresh").addEventListener("click", refresh);
   // aberta por cima da lista: volta ao normal quando o mouse sai
-  host.addEventListener("mouseleave", () => state.override && set({ override: null }));
+  host.addEventListener("mouseleave", () => state.peek && set({ peek: false }));
   scroller.addEventListener("scroll", () => {
     const atTop = scroller.scrollTop < COLLAPSE_AT;
-    if (atTop !== state.atTop) set({ atTop, override: null });
+    if (atTop !== state.atTop) set({ atTop, peek: false });
   }, { passive: true });
   sync();
 
@@ -124,14 +136,14 @@ export function mountPanelIsland(host: HTMLElement, scroller: HTMLElement, refre
     update(s, st) {
       pill.innerHTML = islandPill(s, st);
       main.innerHTML = islandBody(s, st.panelMetric);
-      if (st.panelIslandOpen !== state.mode) set({ mode: st.panelIslandOpen, override: null });
+      if (st.panelIslandOpen !== state.mode) set({ mode: st.panelIslandOpen, peek: false, collapsed: false });
     },
-    setTab: (overview) => set({ overview, atTop: true, override: null }),
+    setTab: (overview) => set({ overview, atTop: true, peek: false, collapsed: false }),
     setFoot: (text) => { if (foot.textContent !== text) foot.textContent = text; },
     spin: (on) => { find(".pi-refresh").classList.toggle("spin", on); },
     enter() {
       entering = true;
-      sync();
+      set({ peek: false, collapsed: state.collapsed && !state.atTop });
       setTimeout(() => { entering = false; sync(); }, ENTER_MS);
     },
   };
