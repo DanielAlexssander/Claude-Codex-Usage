@@ -62,6 +62,12 @@ let mockSettings: Settings = {
   // prévia no navegador: ?view=widget&style=island&edge=left
   widgetStyle: new URLSearchParams(location.search).get("style") === "island" ? "island" : "circle",
   islandEdge: (["top", "bottom", "left", "right"] as const).find((e) => e === new URLSearchParams(location.search).get("edge")) ?? "top",
+  // prévia no navegador: ?panel=island&pedge=bottom&pmetric=seven_day&popen=click&ptone=brand
+  panelStyle: new URLSearchParams(location.search).get("panel") === "island" ? "island" : "classic",
+  panelIslandEdge: new URLSearchParams(location.search).get("pedge") === "bottom" ? "bottom" : "top",
+  panelMetric: new URLSearchParams(location.search).get("pmetric") === "seven_day" ? "seven_day" : "five_hour",
+  panelIslandOpen: new URLSearchParams(location.search).get("popen") === "click" ? "click" : "auto",
+  panelIslandTone: new URLSearchParams(location.search).get("ptone") === "brand" ? "brand" : "black",
   // prévia no navegador: ?theme=light|dark
   theme: (["light", "dark"] as const).find((v) => v === new URLSearchParams(location.search).get("theme")) ?? "system",
   notifications: true,

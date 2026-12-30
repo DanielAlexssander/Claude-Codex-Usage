@@ -18,6 +18,16 @@ pub struct Settings {
     pub widget_style: String,
     /// Borda em que a ilha fica: "top" | "bottom" | "left" | "right".
     pub island_edge: String,
+    /// Estilo do painel: "classic" | "island" (ilha que abre e encolhe, abas flutuantes).
+    pub panel_style: String,
+    /// Onde a ilha do painel fica: "top" | "bottom".
+    pub panel_island_edge: String,
+    /// Limite em destaque na ilha do painel: "five_hour" | "seven_day".
+    pub panel_metric: String,
+    /// "auto" (aberta no começo da Visão geral) | "click" (só quando clicada).
+    pub panel_island_open: String,
+    /// "black" | "brand" (cor da IA exibida).
+    pub panel_island_tone: String,
     /// "system" | "light" | "dark"
     pub theme: String,
     /// Notificações nativas ao cruzar limiares.
@@ -63,6 +73,11 @@ impl Default for Settings {
             widget_pos: None,
             widget_style: "circle".into(),
             island_edge: "top".into(),
+            panel_style: "classic".into(),
+            panel_island_edge: "top".into(),
+            panel_metric: "five_hour".into(),
+            panel_island_open: "auto".into(),
+            panel_island_tone: "black".into(),
             theme: "system".into(),
             notifications: true,
             thresholds: vec![75, 90],
@@ -130,6 +145,18 @@ impl Settings {
         if !matches!(self.island_edge.as_str(), "top" | "bottom" | "left" | "right") {
             self.island_edge = "top".into();
         }
+        for (value, options) in [
+            (&mut self.panel_style, ["classic", "island"]),
+            (&mut self.panel_island_edge, ["top", "bottom"]),
+            (&mut self.panel_metric, ["five_hour", "seven_day"]),
+            (&mut self.panel_island_open, ["auto", "click"]),
+            (&mut self.panel_island_tone, ["black", "brand"]),
+        ] {
+            // a primeira opção é o padrão
+            if !options.contains(&value.as_str()) {
+                *value = options[0].into();
+            }
+        }
         self.thresholds.retain(|t| (1..=100).contains(t));
         self.thresholds.sort_unstable();
         self.thresholds.dedup();
@@ -166,5 +193,18 @@ mod tests {
         assert_eq!((bad.widget_style.as_str(), bad.island_edge.as_str()), ("circle", "top"));
         let ok = Settings { widget_style: "island".into(), island_edge: "right".into(), ..Settings::default() }.sanitized();
         assert_eq!((ok.widget_style.as_str(), ok.island_edge.as_str()), ("island", "right"));
+    }
+
+    #[test]
+    fn panel_options_fall_back_to_their_defaults() {
+        let of = |s: &Settings| [&s.panel_style, &s.panel_island_edge, &s.panel_metric, &s.panel_island_open, &s.panel_island_tone].map(String::clone);
+        let defaults = of(&Settings::default());
+        let old: Settings = serde_json::from_str(r#"{"theme":"dark"}"#).unwrap();
+        assert_eq!(of(&old), defaults);
+        let read = |json: &str| of(&serde_json::from_str::<Settings>(json).unwrap().sanitized());
+        let bad = r#"{"panelStyle":"x","panelIslandEdge":"left","panelMetric":"","panelIslandOpen":"never","panelIslandTone":"pink"}"#;
+        assert_eq!(read(bad), defaults);
+        let chosen = r#"{"panelStyle":"island","panelIslandEdge":"bottom","panelMetric":"seven_day","panelIslandOpen":"click","panelIslandTone":"brand"}"#;
+        assert_eq!(read(chosen), ["island", "bottom", "seven_day", "click", "brand"]);
     }
 }

@@ -41,6 +41,10 @@ async function mount(settings, commands = {}) {
   const anything = new Proxy({}, { get: () => noop });
   const updateActions = [];
   const mocks = {
+    './panel-island': {
+      mountPanelIsland: () => ({ update: noop, setTab: noop, setFoot: noop, spin: noop, enter: noop }),
+      panelStyleCard: () => '',
+    },
     './update-notice': {
       mountUpdateNotice: () => ({ state: () => ({}), act: action => updateActions.push(action) }),
       updateCardHtml: (state, prefs, version, sw) => sw('autoUpdate', prefs.autoUpdate),

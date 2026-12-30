@@ -163,6 +163,14 @@ export interface Settings {
   /** "circle": disco flutuante · "island": pílula numa borda da tela */
   widgetStyle: "circle" | "island";
   islandEdge: "top" | "bottom" | "left" | "right";
+  /** "classic": cabeçalho e abas fixos · "island": ilha que abre e encolhe, abas flutuantes */
+  panelStyle: "classic" | "island";
+  panelIslandEdge: "top" | "bottom";
+  /** limite em destaque na ilha do painel */
+  panelMetric: "five_hour" | "seven_day";
+  /** "auto": aberta no começo da Visão geral · "click": só quando clicada */
+  panelIslandOpen: "auto" | "click";
+  panelIslandTone: "black" | "brand";
   theme: "system" | "light" | "dark";
   notifications: boolean;
   thresholds: number[];

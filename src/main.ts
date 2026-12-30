@@ -1,6 +1,7 @@
 import "./styles/tokens.css";
 import "./styles/widget.css";
 import "./styles/panel.css";
+import "./styles/panel-island.css";
 import "./styles/island.css";
 import "./styles/monitor.css";
 import "./styles/monitor-canvas.css";

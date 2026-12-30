@@ -5,6 +5,7 @@ Widget de desktop (Windows e macOS) que mostra o uso do **Claude Code** em qualq
 **[Baixar a última versão](https://github.com/DanielAlexssander/Claude-Codex-Usage/releases/latest)**: `Claude-Codex-Usage.exe` no Windows (roda sem instalar) ou o `.dmg` no macOS. O app não tem assinatura digital, então o sistema pode pedir confirmação na primeira vez (veja [Problemas comuns](#problemas-comuns)).
 
 ![Painel, nos temas escuro e claro](docs/preview-painel.png)
+![Painel no estilo ilha](docs/preview-painel-ilha.png)
 ![Widget](docs/preview-widget.png)
 ![Janela de terminais](docs/preview-terminais.png)
 
@@ -25,6 +26,7 @@ Também tem:
 - **Status do Claude:** consulta `status.claude.com` a cada 5 min. Com instabilidade, aparece um aviso no painel e um ponto pulsante no widget.
 - **Atalho global:** `Ctrl + Alt + U` (`⌘⌥U` no macOS) abre e fecha o painel.
 - **Dois estilos de widget:** o **círculo** flutuante, que você arrasta para onde quiser, ou a **ilha**, uma pílula preta no estilo da Ilha Dinâmica do iPhone, centralizada no topo, na base ou numa lateral da tela. Fechada, a ilha mostra a logo e o % e deixa os cliques passarem para o que está embaixo. Ao parar o mouse em cima, ela se expande com os limites de sessão e semana e os botões Alternar, Atualizar, Painel e Ajustes. Escolha em **Configurações → Widget flutuante**.
+- **Dois estilos de painel:** o **clássico** ou a **ilha**. No estilo ilha, uma pílula preta se abre no topo do painel com os anéis da sessão e da semana, encolhe quando você rola a lista e volta ao clicar nela; as abas viram uma barra flutuante. Em **Configurações → Painel** dá para escolher a posição (topo ou base), o limite em destaque, se ela abre sozinha ou só ao clicar e a cor (preta ou a da IA).
 - **Claude e Codex no mesmo app:** o botão **⇄** do painel ou a tecla **PgUp** (configurável) alternam a IA exibida no painel, no widget e na bandeja.
 - **Modo apresentação:** o widget some quando outro app está em tela cheia ou apresentando (Windows) e não aparece em compartilhamento de tela, gravações e prints (Windows 10 2004+ e macOS).
 - **Ícone na bandeja** (Windows) ou na barra de menus (macOS) com o percentual.
@@ -255,6 +257,8 @@ src-tauri/terminal-host/ (crate própria) comandos interceptados e o processo qu
 src/ (TypeScript + CSS, sem framework; xterm.js no terminal ampliado)
   views/widget.ts  anel animado (sessão + semana), clique abre / arrastar move
   views/panel.ts   painel com abas: Visão geral, Atividade, Modelos, Projetos, Contas (Codex) e Configurações
+  views/panel-island.ts   painel no estilo ilha: pílula, anéis e as opções dela
+  views/panel-session.ts  cartão da sessão de 5h da Visão geral
   views/monitor*.ts janela de terminais: grade, canvas e terminal ampliado
   lib/provider.ts  escolhe o snapshot do Claude ou do Codex conforme a IA selecionada
   lib/normalize.ts interpreta o payload de uso de forma tolerante (campos novos aparecem sozinhos)

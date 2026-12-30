@@ -1,14 +1,16 @@
 import { providerSnapshot, profileKey, selectedProfile } from "../lib/provider";
 import { invoke, listen, openUrl } from "../lib/ipc";
-import { accountInfo, componentStatus, elapsedFraction, extraUsage, incidentStatus, limitWindows, planLabel, projectSession, serviceIssue, weeklyPace } from "../lib/normalize";
+import { accountInfo, componentStatus, elapsedFraction, extraUsage, incidentStatus, limitWindows, planLabel, serviceIssue, weeklyPace } from "../lib/normalize";
 import { ago, compact, duration, esc, int, level, levelIcon, levelLabel, money, pct, when, clock } from "../lib/format";
-import { dailyBars, gauge, heatmap, sparkline, stackBar, tokenLegend } from "../lib/charts";
+import { dailyBars, heatmap, stackBar, tokenLegend } from "../lib/charts";
 import { claudeMark, providerMark } from "../lib/brand";
 import { applyPrefs } from "../lib/prefs";
 import type { LimitWindow, Settings, Snapshot, Totals } from "../lib/types";
 import { mountLostTerminals } from "./lost-terminals";
 import { mountUpdateNotice, updateCardHtml } from "./update-notice";
 import { accountSwitch, backHtml, codexAccounts, miniUsage, renderAccounts } from "./panel-accounts";
+import { mountPanelIsland, panelStyleCard } from "./panel-island";
+import { sessionCard } from "./panel-session";
 
 const I = {
   terminal: `<svg viewBox="0 0 16 16"><rect x="1.8" y="2.8" width="12.4" height="10.4" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M4.5 6l2 2-2 2M8.5 10.2h3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
@@ -24,19 +26,21 @@ const I = {
   plug: `<svg viewBox="0 0 24 24"><path d="M9 2v5M15 2v5M6 7h12v4a6 6 0 0 1-12 0zM12 17v5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
 };
 
+const tabIcon = (d: string) => `<svg class="tab-ic" viewBox="0 0 18 18" aria-hidden="true"><path d="${d}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+
 type Tab = "overview" | "activity" | "models" | "projects" | "accounts";
 /** `codexOnly`: a aba só existe enquanto o painel mostra o Codex */
-const TABS: { id: Tab; label: string; codexOnly?: boolean }[] = [
-  { id: "overview", label: "Visão geral" },
-  { id: "activity", label: "Atividade" },
-  { id: "models", label: "Modelos" },
-  { id: "projects", label: "Projetos" },
-  { id: "accounts", label: "Contas", codexOnly: true },
+const TABS: { id: Tab; label: string; icon: string; codexOnly?: boolean }[] = [
+  { id: "overview", label: "Visão geral", icon: tabIcon("M3 12.5a6.5 6.5 0 1 1 12 0M9 10.5l2.6-3.2") },
+  { id: "activity", label: "Atividade", icon: tabIcon("M3.5 14.5v-4M9 14.5v-11M14.5 14.5v-7") },
+  { id: "models", label: "Modelos", icon: tabIcon("M9 2.5l6 3-6 3-6-3zM3 9l6 3 6-3M3 12.3l6 3 6-3") },
+  { id: "projects", label: "Projetos", icon: tabIcon("M2.5 13.5v-9a1 1 0 0 1 1-1h3.2l1.8 2h6a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z") },
+  { id: "accounts", label: "Contas", icon: tabIcon("M9 8.5a2.8 2.8 0 1 0 0-5.6 2.8 2.8 0 0 0 0 5.6zM3.5 15a5.5 5.5 0 0 1 11 0"), codexOnly: true },
 ];
 
 export function mountPanel(root: HTMLElement) {
   root.innerHTML = `
-  <div class="panel" id="panel">
+  <div class="panel overview" id="panel">
     <header class="hd">
       <div class="brand">
         <div class="brand-claude">${claudeMark()}</div>
@@ -52,13 +56,15 @@ export function mountPanel(root: HTMLElement) {
         <button class="ib" id="btn-close" title="Fechar (Esc)">${I.close}</button>
       </div>
     </header>
+    <div class="pi" id="island"></div>
+    <div class="stage" id="stage">
     <div class="acct" id="acct"></div>
     <div class="banner" id="banner" hidden></div>
     <div class="lost" id="update" hidden></div>
     <div class="lost" id="lost" hidden></div>
     <nav class="tabs" role="tablist">
       <div class="tab-ind" id="tab-ind"></div>
-      ${TABS.map((t, i) => `<button class="tab" role="tab" data-tab="${t.id}" aria-selected="${i === 0}"${t.codexOnly ? " hidden" : ""}>${t.label}</button>`).join("")}
+      ${TABS.map((t, i) => `<button class="tab" role="tab" data-tab="${t.id}" aria-selected="${i === 0}"${t.codexOnly ? " hidden" : ""}>${t.icon}${t.label}</button>`).join("")}
     </nav>
     <main class="body" id="body">
       ${TABS.map((t, i) => `<section class="pane ${i === 0 ? "active" : ""}" data-pane="${t.id}"></section>`).join("")}
@@ -68,6 +74,7 @@ export function mountPanel(root: HTMLElement) {
       <span id="ft-status"><span class="ft-dot"></span>carregando…</span>
       <button class="link" id="lnk-web">claude.ai › Uso</button>
     </footer>
+    </div>
     <aside class="sheet" id="sheet" aria-hidden="true"></aside>
     <div class="tip" id="tip"></div>
   </div>`;
@@ -76,6 +83,12 @@ export function mountPanel(root: HTMLElement) {
   const panel = $("#panel");
   const body = $("#body");
   const tip = $("#tip");
+  const stage = $("#stage");
+  const isIsland = () => settings?.panelStyle === "island";
+  /** a ilha aberta já mostra a sessão: o cartão dela na lista fica resumido */
+  const islandAuto = () => isIsland() && settings?.panelIslandOpen !== "click";
+  /** no estilo ilha a lista inteira rola (conta e avisos junto); no clássico, só o corpo */
+  const scroller = () => (isIsland() ? stage : body);
   let snap: Snapshot | null = null;
   let rawSnapshot: Snapshot | null = null;
   // o aviso de instabilidade começa fechado; o botão do cabeçalho abre e fecha
@@ -90,7 +103,7 @@ export function mountPanel(root: HTMLElement) {
     const select = event.target;
     if (!(select instanceof HTMLSelectElement) || select.id !== "codex-profile" || !rawSnapshot) return;
     selectAccount(Number(select.value));
-    body.scrollTop = 0;
+    scroller().scrollTop = 0;
     $("#codex-profile").focus();
   });
 
@@ -119,7 +132,9 @@ export function mountPanel(root: HTMLElement) {
     root.querySelectorAll<HTMLElement>(".tab").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === t)));
     root.querySelectorAll<HTMLElement>(".pane").forEach((p) => p.classList.toggle("active", p.dataset.pane === t));
     $("#tab-ind").style.transform = `translateX(${idx * 100}%)`;
-    body.scrollTop = 0;
+    panel.classList.toggle("overview", t === "overview");
+    scroller().scrollTop = 0;
+    island.setTab(t === "overview");
   }
 
   root.querySelectorAll<HTMLElement>(".tab").forEach((b) => b.addEventListener("click", () => selectTab(b.dataset.tab as Tab)));
@@ -143,13 +158,18 @@ export function mountPanel(root: HTMLElement) {
     tip.style.top = `${y}px`;
   });
   body.addEventListener("mouseleave", () => tip.classList.remove("show"));
-  body.addEventListener("scroll", () => tip.classList.remove("show"), { passive: true });
+  for (const el of [body, stage]) el.addEventListener("scroll", () => tip.classList.remove("show"), { passive: true });
 
   // ------------------------------------------------------------ ações
+  const spin = (on: boolean) => {
+    $("#btn-refresh").classList.toggle("spin", on);
+    island.spin(on);
+  };
   const refresh = () => {
-    $("#btn-refresh").classList.add("spin");
+    spin(true);
     invoke("refresh_now");
   };
+  const island = mountPanelIsland($("#island"), stage, refresh);
   $("#btn-provider").addEventListener("click", () => invoke("toggle_provider"));
   // criar a janela demora: cliques repetidos nesse meio-tempo são ignorados
   let openingTerminals = false;
@@ -212,7 +232,7 @@ export function mountPanel(root: HTMLElement) {
   document.addEventListener("pointerdown", (e) => {
     if (projectMenu && !projectMenu.contains(e.target as Node)) closeProjectMenu();
   });
-  body.addEventListener("scroll", closeProjectMenu, { passive: true });
+  for (const el of [body, stage]) el.addEventListener("scroll", closeProjectMenu, { passive: true });
   window.addEventListener("blur", closeProjectMenu);
   $("#banner").addEventListener("click", (e) => {
     const a = (e.target as HTMLElement).closest<HTMLElement>("[data-act]");
@@ -230,6 +250,7 @@ export function mountPanel(root: HTMLElement) {
   $("#btn-svc").addEventListener("click", () => {
     svcOpen = !svcOpen;
     if (snap) renderService(snap);
+    if (svcOpen && isIsland()) stage.scrollTop = 0;
   });
 
   $("#svc").addEventListener("click", (e) => {
@@ -484,33 +505,7 @@ export function mountPanel(root: HTMLElement) {
     let i = 0;
 
     if (five) {
-      const lv = level(five.utilization);
-      const ef = elapsedFraction(five);
-      const proj = projectSession(s.history, five);
-      const start = five.resetsAt ? five.resetsAt.getTime() - 5 * 3600_000 : Date.now() - 5 * 3600_000;
-      const end = five.resetsAt ? five.resetsAt.getTime() : Date.now();
-      let projTxt = "";
-      if (proj) {
-        const rate = `${proj.ratePerHour >= 0 ? "+" : ""}${proj.ratePerHour.toFixed(1).replace(".", ",")}%/h`;
-        projTxt = proj.hitsAt
-          ? `<div class="kv">Ritmo <b>${rate}</b> · <em>atinge 100% ${when(proj.hitsAt)}</em></div>`
-          : `<div class="kv">Ritmo <b>${rate}</b> · <em>não deve atingir o limite</em></div>`;
-      }
-      html += `
-        <div class="card hero" style="--i:${i++};--lvl:var(--${lv === "ok" ? "accent" : lv === "warn" ? "warning" : lv === "high" ? "serious" : "critical"})">
-          ${gauge(five.utilization, lv, ef, "sessão 5h")}
-          <div class="hero-info">
-            <span class="status lvl-${lv}">${levelIcon[lv]}${levelLabel[lv]}</span>
-            <div class="kv">Reinicia <b>${five.resetsAt ? `em ${duration(five.resetsAt.getTime() - Date.now())}` : "—"}</b> <em>${five.resetsAt ? when(five.resetsAt) : ""}</em></div>
-            ${projTxt}
-            ${L
-              ? L.block.messages > 0
-                ? `<div class="kv">Neste bloco <b>${compact(L.block.total)}</b> <em>tokens · ${int(L.block.messages)} req.</em></div>`
-                : `<div class="kv" data-tip="${esc("O % da sessão inclui o uso na nuvem (Cowork, claude.ai).<br>Tokens e requisições só aparecem para sessões<br>do Claude Code que rodam neste computador.")}"><em>Sem uso local neste bloco · uso na nuvem</em></div>`
-              : ""}
-            <div class="spark">${sparkline(s.history, start, end)}</div>
-          </div>
-        </div>`;
+      html += sessionCard(s, five, i++, islandAuto());
     } else if (!s.usage) {
       html += `<div class="card" style="--i:${i++}"><div class="empty">${I.plug}Ainda sem dados de limite do plano.<br>${isCodex() ? "Use o Codex conectado ao ChatGPT neste computador para registrar seus limites." : "Eles aparecem aqui assim que o login do Claude Code for encontrado e a API responder."}</div></div>`;
     }
@@ -636,12 +631,17 @@ export function mountPanel(root: HTMLElement) {
     if (!s) return;
     const el = $("#ft-status");
     const dotCls = s.error ? (s.usage ? "warn" : "err") : "";
-    if (isCodex()) { el.textContent = `último registro ${ago(s.updatedAt)} · leitura local a cada 30 s`; return; }
+    if (isCodex()) {
+      el.textContent = `último registro ${ago(s.updatedAt)} · leitura local a cada 30 s`;
+      island.setFoot(`Último registro ${ago(s.updatedAt)}`);
+      return;
+    }
     const next = s.nextRefreshAt ? Math.max(0, s.nextRefreshAt - Date.now()) : null;
     const parts = [`Atualizado ${ago(s.updatedAt)}`];
     if (s.refreshing) parts.push("atualizando…");
     else if (next != null) parts.push(`próxima em ${next < 60_000 ? `${Math.ceil(next / 1000)}s` : duration(next)}`);
     el.innerHTML = `<span class="ft-dot ${dotCls}"></span>${parts.join(" · ")}`;
+    island.setFoot(parts.join(" · "));
   }
 
   function render(s: Snapshot) {
@@ -650,7 +650,8 @@ export function mountPanel(root: HTMLElement) {
     codexProfile = selectedProfile(rawSnapshot);
     snap = s;
     syncTabs();
-    const scroll = body.scrollTop;
+    const scroll = scroller().scrollTop;
+    if (settings) island.update(s, settings);
     renderAccount(s);
     renderBanner(s);
     renderService(s);
@@ -668,8 +669,8 @@ export function mountPanel(root: HTMLElement) {
       });
       root.querySelectorAll<HTMLElement>(".tbl tr").forEach((tr) => { if (tr.lastElementChild) tr.lastElementChild.textContent = tr.closest("thead") ? "Eq. API" : "—"; });
     }
-    body.scrollTop = scroll;
-    $("#btn-refresh").classList.toggle("spin", s.refreshing);
+    scroller().scrollTop = scroll;
+    spin(s.refreshing);
     renderFooter();
   }
 
@@ -781,6 +782,7 @@ export function mountPanel(root: HTMLElement) {
           <div class="row"><label>Tema</label>${seg("theme", st.theme, [["system", "Sistema"], ["light", "Claro"], ["dark", "Escuro"]])}</div>
           <div class="row"><label>Reduzir animações<small>Economiza GPU/bateria</small></label>${sw("reduceMotion", st.reduceMotion)}</div>
         </div>
+        ${panelStyleCard(st, seg)}
         <div class="card">
           <h3>Widget flutuante</h3>
           <div class="row"><label>Mostrar widget na tela</label>${sw("widgetVisible", st.widgetVisible)}</div>
@@ -900,6 +902,7 @@ export function mountPanel(root: HTMLElement) {
   mountLostTerminals($("#lost"));
 
   function playEnter() {
+    island.enter();
     panel.classList.remove("animate");
     void panel.offsetWidth;
     panel.classList.add("animate");
@@ -917,7 +920,7 @@ export function mountPanel(root: HTMLElement) {
   });
   listen<Snapshot>("snapshot", render);
   listen<boolean>("refreshing", (b) => {
-    $("#btn-refresh").classList.toggle("spin", b);
+    spin(b);
     if (snap) {
       snap.refreshing = b;
       renderFooter();
