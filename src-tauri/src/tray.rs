@@ -104,11 +104,20 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
                 windows::toggle_panel(app, Some(tray_anchor(pos, size)));
             }
         });
-    if let Some(icon) = app.default_window_icon() {
-        builder = builder.icon(icon.clone());
+    if let Some(icon) = tray_icon(app) {
+        builder = builder.icon(icon);
     }
     builder.build(app)?;
     Ok(())
+}
+
+/// No Windows a bandeja tem de 16 a 32 px: usa o desenho de traço mais grosso, feito para esse tamanho
+/// (o ícone da janela é o de 256 px, que reduzido perde os traços finos).
+fn tray_icon(app: &AppHandle) -> Option<tauri::image::Image<'static>> {
+    if cfg!(target_os = "windows") {
+        return Some(tauri::include_image!("icons/32x32.png"));
+    }
+    app.default_window_icon().map(|icon| icon.clone().to_owned())
 }
 
 pub fn request_refresh(app: &AppHandle) {

@@ -1,7 +1,7 @@
 {
   "name": "claude-usage",
   "private": true,
-  "version": "1.8.0",
+  "version": "1.8.1",
   "type": "module",
   "description": "Widget de uso do Claude Code para qualquer assinatura (Pro, Max, Team, Enterprise)",
   "scripts": {
@@ -11,7 +11,7 @@
     "tauri": "tauri",
     "app:dev": "tauri dev",
     "app:build": "tauri build",
-    "icons": "tauri icon src-tauri/icons/app-icon.svg"
+    "icons": "node scripts/icones.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.9.0",
