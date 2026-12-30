@@ -129,7 +129,19 @@ jobs:
           cp dist/*.dmg assets/Claude-Codex-Usage_macOS_universal.dmg
           ls -l assets
 
+      # é o que o app lê para saber se há versão nova: baixar um arquivo não gasta o limite da API
+      - name: versao.json
+        working-directory: assets
+        run: |
+          for file in *; do
+            jq -n --arg name "$file" --argjson size "$(stat -c %s "$file")" --arg sha256 "$(sha256sum "$file" | cut -d' ' -f1)" \
+              '{($name): {size: $size, sha256: $sha256}}'
+          done | jq -s --arg version "${TAG#v}" '{version: $version, files: add}' > ../versao.json
+          cat ../versao.json
+
       - name: Anexar à release
         run: |
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1             || gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Claude + Codex Usage $TAG" --generate-notes
           gh release upload "$TAG" assets/* --repo "$GITHUB_REPOSITORY" --clobber
+          # por último: quando ele aparece, os arquivos que cita já estão lá
+          gh release upload "$TAG" versao.json --repo "$GITHUB_REPOSITORY" --clobber

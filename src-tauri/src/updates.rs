@@ -12,7 +12,7 @@ mod release;
 use crate::recovery::Recovery;
 use crate::state::AppState;
 use crate::{diag_log, monitor, recover_window, tray, windows, DEV_BUILD};
-use release::Release;
+use release::{CheckError, Release};
 use semver::Version;
 use serde::Serialize;
 use std::ffi::OsString;
@@ -72,6 +72,22 @@ pub struct Updates {
     wake: tokio::sync::Notify,
 }
 
+/// O motivo da falha, para quem clicou em "Procurar agora".
+fn explain(error: &CheckError) -> String {
+    match error {
+        CheckError::Network(_) => "Não foi possível consultar o GitHub. Confira a internet.".into(),
+        CheckError::Limited { until } => {
+            let when = until
+                .and_then(|s| chrono::DateTime::from_timestamp(s, 0))
+                // arredonda para cima: no minuto mostrado o limite já zerou
+                .map(|t| (t + chrono::Duration::seconds(59)).with_timezone(&chrono::Local).format("às %H:%M").to_string())
+                .unwrap_or_else(|| "daqui a uma hora".into());
+            format!("O GitHub limitou as consultas da sua rede. Não é a sua internet: tente de novo {when}.")
+        }
+        CheckError::Answer(_) => "O GitHub não respondeu como esperado. Tente de novo mais tarde.".into(),
+    }
+}
+
 /// Só no Windows, e nunca no executável de desenvolvimento.
 fn can_install() -> bool {
     cfg!(windows) && !DEV_BUILD
@@ -102,7 +118,7 @@ impl Updates {
 
     /// Guarda a resposta. Uma falha não apaga a versão já encontrada, e só aparece na tela se o
     /// usuário pediu a consulta. Devolve se há versão nova.
-    fn finish_check(&self, result: Result<Release, String>, current: &Version, asked: bool, now_ms: i64) -> bool {
+    fn finish_check(&self, result: Result<Release, CheckError>, current: &Version, asked: bool, now_ms: i64) -> bool {
         let mut inner = self.inner.lock().unwrap();
         inner.checking = false;
         match result {
@@ -112,7 +128,7 @@ impl Updates {
                 inner.checked_at = Some(now_ms);
                 inner.found = release.is_update_for(current).then_some(release);
             }
-            Err(_) if asked => inner.error = Some("Não foi possível consultar o GitHub. Confira a internet.".into()),
+            Err(e) if asked => inner.error = Some(explain(&e)),
             Err(_) => {}
         }
         inner.found.is_some()
@@ -236,7 +252,7 @@ async fn check(app: &AppHandle, asked: bool) -> bool {
     emit(app);
     let result = match release::client() {
         Ok(client) => release::latest(&client).await,
-        Err(e) => Err(e),
+        Err(e) => Err(CheckError::Answer(e)),
     };
     let ok = result.as_ref().inspect_err(|e| diag_log(&format!("versão nova: consulta falhou: {e}"))).is_ok();
     let found = updates.finish_check(result, &release::current(), asked, chrono::Utc::now().timestamp_millis());
@@ -403,12 +419,23 @@ mod tests {
     #[test]
     fn a_failed_check_keeps_what_was_found_and_only_complains_when_asked() {
         let updates = found("1.9.0");
-        assert!(updates.finish_check(Err("sem rede".into()), &CURRENT, false, 9));
+        assert!(updates.finish_check(Err(CheckError::Network("sem rede".into())), &CURRENT, false, 9));
         assert_eq!((updates.view().error, updates.view().checked_at), (None, Some(7)));
-        assert!(updates.finish_check(Err("sem rede".into()), &CURRENT, true, 9));
-        assert!(updates.view().error.unwrap().contains("GitHub"));
+        assert!(updates.finish_check(Err(CheckError::Network("sem rede".into())), &CURRENT, true, 9));
+        assert!(updates.view().error.unwrap().contains("Confira a internet"));
         updates.finish_check(Ok(release("1.9.0")), &CURRENT, false, 10);
         assert_eq!(updates.view().error, None);
+    }
+
+    #[test]
+    fn the_request_limit_is_not_blamed_on_the_internet() {
+        let at = chrono::DateTime::from_timestamp(1_798_666_169, 0).unwrap();
+        let minute = |t: chrono::DateTime<chrono::Utc>| t.with_timezone(&chrono::Local).format("às %H:%M").to_string();
+        let text = explain(&CheckError::Limited { until: Some(at.timestamp()) });
+        assert!(text.ends_with(&format!("tente de novo {}.", minute(at + chrono::Duration::seconds(59)))), "{text}");
+        assert!(!text.contains("Confira a internet"));
+        assert!(explain(&CheckError::Limited { until: None }).contains("daqui a uma hora"));
+        assert!(!explain(&CheckError::Answer("HTTP 500".into())).contains("internet"));
     }
 
     #[test]

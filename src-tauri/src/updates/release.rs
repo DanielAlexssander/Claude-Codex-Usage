@@ -1,13 +1,18 @@
 //! A última versão publicada no GitHub: consulta, leitura e comparação com a que está rodando.
 //!
-//! É a API pública do repositório: nenhuma credencial nem dado do usuário é enviado.
+//! A resposta vem de `versao.json`, publicado junto com cada versão: baixar um arquivo não tem limite
+//! de consultas. A API pública (60 por hora para todos que saem pelo mesmo endereço de internet) é só
+//! a reserva, para uma versão publicada sem ele. Nenhuma credencial nem dado do usuário é enviado.
 
+use crate::diag_log;
 use semver::Version;
 use serde_json::Value;
 use std::time::Duration;
 
 const REPO_URL: &str = "https://github.com/DanielAlexssander/Claude-Codex-Usage";
 const LATEST_URL: &str = "https://api.github.com/repos/DanielAlexssander/Claude-Codex-Usage/releases/latest";
+/// O endereço leva sempre à última versão. O workflow envia este arquivo depois dos outros.
+const MANIFEST_URL: &str = "https://github.com/DanielAlexssander/Claude-Codex-Usage/releases/latest/download/versao.json";
 /// O GitHub recusa pedidos sem identificação; esta não diz nada sobre quem usa.
 const USER_AGENT: &str = "claude-codex-usage-app";
 /// O arquivo desta plataforma na página da versão (ver `.github/workflows/build.yml`).
@@ -19,6 +24,32 @@ pub struct Asset {
     pub size: u64,
     /// SHA-256 calculado pelo GitHub, em hexadecimal; sem ele o app não instala o arquivo
     pub sha256: Option<String>,
+}
+
+/// Por que a consulta falhou.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CheckError {
+    /// não houve resposta
+    Network(String),
+    /// limite de consultas da rede; `until` em segundos desde 1970, se o GitHub disse
+    Limited { until: Option<i64> },
+    /// respondeu, mas não o esperado
+    Answer(String),
+}
+
+impl std::fmt::Display for CheckError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Network(e) | Self::Answer(e) => f.write_str(e),
+            Self::Limited { until } => write!(f, "limite de consultas do GitHub (até {until:?})"),
+        }
+    }
+}
+
+impl From<reqwest::Error> for CheckError {
+    fn from(e: reqwest::Error) -> Self {
+        if e.is_decode() { Self::Answer(e.to_string()) } else { Self::Network(e.to_string()) }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -55,17 +86,53 @@ pub fn client() -> Result<reqwest::Client, String> {
         .map_err(|e| e.to_string())
 }
 
-pub async fn latest(client: &reqwest::Client) -> Result<Release, String> {
-    let resp = client
-        .get(LATEST_URL)
-        .header("Accept", "application/vnd.github+json")
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    if !resp.status().is_success() {
-        return Err(format!("HTTP {}", resp.status()));
+pub async fn latest(client: &reqwest::Client) -> Result<Release, CheckError> {
+    let answer = get_json(client, MANIFEST_URL).await.and_then(|v| parse_manifest(&v).map_err(CheckError::Answer));
+    match answer {
+        Err(CheckError::Answer(e)) => {
+            diag_log(&format!("versão nova: versao.json: {e}; consultando a API"));
+            parse(&get_json(client, LATEST_URL).await?).map_err(CheckError::Answer)
+        }
+        other => other,
     }
-    parse(&resp.json().await.map_err(|e| e.to_string())?)
+}
+
+async fn get_json(client: &reqwest::Client, url: &str) -> Result<Value, CheckError> {
+    let resp = client.get(url).header("Accept", "application/json").send().await?;
+    let status = resp.status();
+    if status.is_success() {
+        return Ok(resp.json().await?);
+    }
+    let header = |name: &str| resp.headers().get(name).and_then(|v| v.to_str().ok());
+    Err(refusal(status.as_u16(), header("x-ratelimit-remaining"), header("x-ratelimit-reset")))
+}
+
+fn refusal(status: u16, remaining: Option<&str>, reset: Option<&str>) -> CheckError {
+    if status == 429 || (status == 403 && remaining == Some("0")) {
+        return CheckError::Limited { until: reset.and_then(|r| r.parse().ok()) };
+    }
+    CheckError::Answer(format!("HTTP {status}"))
+}
+
+/// `{ "version": "1.8.2", "files": { "<arquivo>": { "size": 1, "sha256": "…" } } }`
+fn parse_manifest(v: &Value) -> Result<Release, String> {
+    let text = v["version"].as_str().ok_or("sem o número da versão")?;
+    let version = Version::parse(text).map_err(|_| format!("versão inesperada: {text}"))?;
+    let file = &v["files"][ASSET];
+    let asset = file["size"].as_u64().map(|size| Asset {
+        url: asset_url(&version),
+        size,
+        sha256: file["sha256"].as_str().and_then(sha256),
+    });
+    Ok(Release { version, asset })
+}
+
+fn asset_url(version: &Version) -> String {
+    format!("{REPO_URL}/releases/download/v{version}/{ASSET}")
+}
+
+fn sha256(text: &str) -> Option<String> {
+    (text.len() == 64 && text.bytes().all(|b| b.is_ascii_hexdigit())).then(|| text.to_ascii_lowercase())
 }
 
 fn parse(v: &Value) -> Result<Release, String> {
@@ -82,14 +149,10 @@ fn parse(v: &Value) -> Result<Release, String> {
 fn parse_asset(a: &Value, version: &Version) -> Option<Asset> {
     let url = a["browser_download_url"].as_str()?;
     let uploaded = a["name"] == ASSET && a["state"] == "uploaded";
-    if !uploaded || url != format!("{REPO_URL}/releases/download/v{version}/{ASSET}") {
+    if !uploaded || url != asset_url(version) {
         return None;
     }
-    let sha256 = a["digest"]
-        .as_str()
-        .and_then(|d| d.strip_prefix("sha256:"))
-        .filter(|d| d.len() == 64 && d.bytes().all(|b| b.is_ascii_hexdigit()))
-        .map(str::to_ascii_lowercase);
+    let sha256 = a["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).and_then(sha256);
     Some(Asset { url: url.into(), size: a["size"].as_u64()?, sha256 })
 }
 
@@ -174,6 +237,34 @@ mod tests {
         for v in [json!({}), json!([]), answer("1.8.0"), answer("v1.8"), answer("latest"), answer("v1.8.0/../x")] {
             assert!(parse(&v).is_err(), "{v}");
         }
+    }
+
+    #[test]
+    fn reads_the_published_manifest() {
+        let read = |v: Value| parse_manifest(&v).unwrap();
+        let file = json!({ "size": 42, "sha256": "AB".repeat(32) });
+        let release = read(json!({ "version": "1.9.0", "files": { ASSET: file } }));
+        let asset = release.asset.clone().unwrap();
+        // o endereço é montado aqui: o arquivo não consegue apontar para outro lugar
+        assert_eq!(asset.url, format!("{REPO_URL}/releases/download/v1.9.0/{ASSET}"));
+        assert_eq!((asset.size, asset.sha256), (42, Some("ab".repeat(32))));
+        assert!(release.is_update_for(&Version::new(1, 8, 2)));
+
+        // sem o arquivo desta plataforma ainda não é uma atualização; sem o SHA-256 não se instala
+        assert_eq!(read(json!({ "version": "1.9.0", "files": {} })).asset, None);
+        let no_hash = read(json!({ "version": "1.9.0", "files": { ASSET: { "size": 42, "sha256": "abc" } } }));
+        assert_eq!(no_hash.asset.unwrap().sha256, None);
+        for v in [json!({}), json!({ "version": "v1.9.0" }), json!({ "version": "1.9.0/../x" })] {
+            assert!(parse_manifest(&v).is_err(), "{v}");
+        }
+    }
+
+    #[test]
+    fn tells_the_request_limit_from_other_refusals() {
+        assert_eq!(refusal(403, Some("0"), Some("1798666169")), CheckError::Limited { until: Some(1_798_666_169) });
+        assert_eq!(refusal(429, None, None), CheckError::Limited { until: None });
+        assert_eq!(refusal(403, Some("12"), None), CheckError::Answer("HTTP 403".into()));
+        assert_eq!(refusal(404, None, None), CheckError::Answer("HTTP 404".into()));
     }
 
     #[test]

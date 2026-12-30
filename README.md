@@ -35,13 +35,13 @@ Também tem:
 
 ## Atualizações
 
-O app consulta a página dele no GitHub ao abrir e a cada 6 h. Quando sai uma versão nova, chega uma notificação do sistema e aparece um aviso no painel, na janela de terminais e na dica do ícone da bandeja. **Depois** esconde o aviso daquela versão. Em **Configurações → Versão do app**:
+O app consulta a página dele no GitHub (o arquivo `versao.json` da última versão) ao abrir e a cada 6 h. Quando sai uma versão nova, chega uma notificação do sistema e aparece um aviso no painel, na janela de terminais e na dica do ícone da bandeja. **Depois** esconde o aviso daquela versão. Em **Configurações → Versão do app**:
 
 - **Procurar agora** consulta na hora; **Atualizar agora** instala a versão nova.
 - **Avisar quando houver versão nova** (ligado por padrão) controla a consulta automática.
 - **Atualizar sozinho** (desligado por padrão, só no Windows) baixa a versão nova assim que ela sai e troca o app quando o painel e a janela de terminais estiverem fechados.
 
-Para atualizar, o app baixa o `.exe` deste repositório, confere o tamanho e o SHA-256 informados pelo GitHub, testa se o arquivo novo abre, troca pelo atual com o mesmo nome e se abre de novo. Os [terminais dentro do app](#terminais-dentro-do-app) continuam rodando. Se algo falhar, a versão atual fica como estava. A pasta do `.exe` precisa permitir gravação: numa pasta protegida, baixe pela página. No macOS o app só avisa e abre a página.
+Para atualizar, o app baixa o `.exe` deste repositório, confere o tamanho e o SHA-256 publicados com a versão, testa se o arquivo novo abre, troca pelo atual com o mesmo nome e se abre de novo. Os [terminais dentro do app](#terminais-dentro-do-app) continuam rodando. Se algo falhar, a versão atual fica como estava. A pasta do `.exe` precisa permitir gravação: numa pasta protegida, baixe pela página. No macOS o app só avisa e abre a página.
 
 O SHA-256 garante que o arquivo é o que está publicado, não quem o publicou: como o `.exe` não é assinado, a confiança é na conta do GitHub deste repositório.
 
@@ -149,7 +149,7 @@ Se o app já foi apagado: desinstale **Claude + Codex Usage (botão direito)** e
 ## Privacidade: tudo é local
 
 - O app só **lê** o login que o Claude Code já salvou: `%USERPROFILE%\.claude\.credentials.json` no Windows, Keychain "Claude Code-credentials" no macOS. Ele nunca grava esse token. Quando o login expira, o app abre o próprio Claude Code em segundo plano, sem janela, por alguns segundos, e é ele que renova; dá para desligar em **Configurações → Renovar login automaticamente**.
-- As chamadas de rede do app são para `api.anthropic.com` (`/api/oauth/usage` e `/api/oauth/profile`), a mesma que o próprio Claude Code faz, e para a página pública `status.claude.com/api/v2/summary.json` (sem credencial; dá para desligar nas configurações) e, para saber se há [versão nova](#atualizações), para `api.github.com` (sem credencial nem dados seus; também dá para desligar). O arquivo da atualização vem de `github.com`. Não existe servidor intermediário.
+- As chamadas de rede do app são para `api.anthropic.com` (`/api/oauth/usage` e `/api/oauth/profile`), a mesma que o próprio Claude Code faz, e para a página pública `status.claude.com/api/v2/summary.json` (sem credencial; dá para desligar nas configurações) e, para saber se há [versão nova](#atualizações) e baixá-la, para `github.com` (sem credencial nem dados seus; também dá para desligar). Se a versão tiver saído sem o `versao.json`, a consulta usa `api.github.com`. Não existe servidor intermediário.
 - No modo Codex o app só **lê** os logs de sessão e o `auth.json` locais do Codex, e envia à interface apenas nome, e-mail e plano. Tokens e credenciais nunca saem do back-end, e o Codex não gera nenhuma chamada de rede.
 - Só enquanto a [janela de terminais](#janela-de-terminais) está aberta (e não minimizada), o app lê a tela visível dos terminais do Claude Code e do Codex, e envia ao terminal ampliado o que você digita. O conteúdo das telas e o que é digitado ficam apenas na memória: não vão para disco, log nem rede.
 - Os [terminais dentro do app](#terminais-dentro-do-app) guardam as últimas 10.000 linhas na memória do processo de cada um, até a IA ser encerrada. Só o seu usuário, nesta máquina, consegue se conectar a eles.
