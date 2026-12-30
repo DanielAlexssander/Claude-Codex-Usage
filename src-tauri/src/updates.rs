@@ -227,6 +227,7 @@ async fn welcome(app: &AppHandle) {
         diag_log(&format!("atualização: {e}"));
     }
     if UPDATED.load(Ordering::Relaxed) {
+        install::refresh_icons();
         diag_log(&format!("atualizado para a v{}", release::current()));
         notify(app, "Claude + Codex Usage atualizado", &format!("Agora você está na versão {}.", release::current()));
     }

@@ -103,6 +103,17 @@ pub fn clean(exe: &Path) {
     remove(&old_path(exe));
 }
 
+/// Pede ao Explorer que redesenhe os ícones: ele guarda o do arquivo antigo, que tinha o mesmo nome.
+#[cfg(windows)]
+pub fn refresh_icons() {
+    use windows_sys::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
+    // SAFETY: este evento não usa os dois ponteiros, que a API aceita nulos.
+    unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED as _, SHCNF_IDLIST, std::ptr::null(), std::ptr::null()) }
+}
+
+#[cfg(not(windows))]
+pub fn refresh_icons() {}
+
 fn remove(path: &Path) {
     match std::fs::remove_file(path) {
         Err(e) if e.kind() != ErrorKind::NotFound => diag_log(&format!("atualização: {} ficou: {e}", path.display())),
