@@ -2,8 +2,11 @@
 
 Widget de desktop (Windows e macOS) que mostra o uso do **Claude Code** em qualquer assinatura do Claude (individual **Pro**/**Max** ou organizacional **Team**/**Enterprise**) e, no mesmo app, o uso do **Codex** conectado ao ChatGPT. Um ícone animado fica no canto da tela; ao clicar, abre o painel com o uso atualizado. Alterne entre as duas IAs com o botão **⇄** ou com **PgUp**.
 
-![Painel](docs/preview-painel.png)
+**[Baixar a última versão](https://github.com/DanielAlexssander/Claude-Codex-Usage/releases/latest)**: `Claude-Codex-Usage.exe` no Windows (roda sem instalar) ou o `.dmg` no macOS. O app não tem assinatura digital, então o sistema pode pedir confirmação na primeira vez (veja [Problemas comuns](#problemas-comuns)).
+
+![Painel, nos temas escuro e claro](docs/preview-painel.png)
 ![Widget](docs/preview-widget.png)
+![Janela de terminais](docs/preview-terminais.png)
 
 ## O que aparece
 
@@ -26,8 +29,23 @@ Também tem:
 - **Modo apresentação:** o widget some quando outro app está em tela cheia ou apresentando (Windows) e não aparece em compartilhamento de tela, gravações e prints (Windows 10 2004+ e macOS).
 - **Ícone na bandeja** (Windows) ou na barra de menus (macOS) com o percentual.
 - **Iniciar com o sistema.**
+- **Aviso de versão nova**, com a opção de [atualizar sozinho](#atualizações) (Windows).
 - **Tema claro/escuro** seguindo o sistema, com opção de forçar um dos dois. Cada IA tem a sua cor: laranja para o Claude e azul para o Codex.
 - **Animações:** anel com halo pulsante, contador animado, gráficos com transição e opção de reduzir movimento.
+
+## Atualizações
+
+O app consulta a página dele no GitHub ao abrir e a cada 6 h. Quando sai uma versão nova, chega uma notificação do sistema e aparece um aviso no painel, na janela de terminais e na dica do ícone da bandeja. **Depois** esconde o aviso daquela versão. Em **Configurações → Versão do app**:
+
+- **Procurar agora** consulta na hora; **Atualizar agora** instala a versão nova.
+- **Avisar quando houver versão nova** (ligado por padrão) controla a consulta automática.
+- **Atualizar sozinho** (desligado por padrão, só no Windows) baixa a versão nova assim que ela sai e troca o app quando o painel e a janela de terminais estiverem fechados.
+
+Para atualizar, o app baixa o `.exe` deste repositório, confere o tamanho e o SHA-256 informados pelo GitHub, testa se o arquivo novo abre, troca pelo atual com o mesmo nome e se abre de novo. Os [terminais dentro do app](#terminais-dentro-do-app) continuam rodando. Se algo falhar, a versão atual fica como estava. A pasta do `.exe` precisa permitir gravação: numa pasta protegida, baixe pela página. No macOS o app só avisa e abre a página.
+
+O SHA-256 garante que o arquivo é o que está publicado, não quem o publicou: como o `.exe` não é assinado, a confiança é na conta do GitHub deste repositório.
+
+As versões até a 1.7.3 não têm o aviso: a partir delas, baixe a nova uma vez pela página.
 
 ## Modo Codex
 
@@ -61,7 +79,7 @@ Mostra, lado a lado, todos os **Claude Code** e **Codex** abertos em terminais: 
 - **Mascotes do Claude e do Codex:** o ícone de cada terminal mostra o que ele está fazendo: dormindo quando está parado, chamando você quando espera uma resposta, com uma bateria vazia quando o uso da conta acabou e, trabalhando, a ferramenta em uso.
 - **Terminou e você ainda não viu:** quando a IA termina uma tarefa, o cartão fica com o contorno verde pulsando e a etiqueta **Terminou**, e o mascote pula e acena. Some ao abrir o terminal no app, ou quando a IA volta a trabalhar ou a perguntar. O que o Claude terminou com esta janela fechada também aparece. Enquanto o Claude espera um comando que deixou rodando em segundo plano, ele continua como trabalhando (um servidor deixado aberto conta como um desses comandos). Quando o Claude só compacta sozinho a conversa de um terminal parado, isso não conta como tarefa. No Codex, o estado vem da linha de andamento e do título do terminal, porque ele esconde a linha enquanto escreve a resposta.
 - **Uso esgotado:** quando a conta chega ao limite no meio de uma tarefa, o cartão mostra **Uso esgotado** (e não **Terminou**), com a hora em que o uso volta, se ela for conhecida. No Claude ela vem do aviso da própria conversa; no Codex, do último registro local da conta.
-- **Continua sozinho (só no Claude):** quando o Claude para perto do limite e agenda a continuação, o cartão mostra **Continua sozinho**, com a hora, em vez de **Terminou**. Se a continuação for cancelada, volta a **Uso esgotado**.
+- **Continua sozinho (só no Claude):** quando o Claude para perto do limite e agenda a continuação (inclusive com agentes em segundo plano), o cartão mostra **Continua sozinho**, com a hora, em vez de **Terminou**. Se a continuação for cancelada, volta a **Uso esgotado**. **Trazer para o app**, **Encerrar** e **Salvar e fechar todos** encerram a IA e, com isso, cancelam a continuação agendada.
 - **Uso da conta:** com um terminal ampliado, a barra de cima mostra, ao lado de **Encerrar**, quanto da sessão de 5h e do limite semanal já foi usado na conta daquele terminal (Claude, Codex, Codex 1, 2 ou 3). Pare o cursor em cima para ver quando reinicia; com o limite cheio, a hora em que o uso volta aparece ao lado (e, no painel, junto do plano da conta do Codex). No Codex vale o último registro local da conta.
 - **Teclas do app no terminal ampliado:** **F11** tela cheia, **Shift+Esc** volta, **Ctrl+PageUp** e **Ctrl+PageDown** trocam de terminal.
 - **Tela cheia:** botão **Tela cheia** ou **F11**. Com um terminal ampliado, só ele fica na tela.
@@ -130,8 +148,8 @@ Se o app já foi apagado: desinstale **Claude + Codex Usage (botão direito)** e
 
 ## Privacidade: tudo é local
 
-- O app só **lê** o login que o Claude Code já salvou: `%USERPROFILE%\.claude\.credentials.json` no Windows, Keychain "Claude Code-credentials" no macOS. Ele nunca grava nem renova esse token.
-- As chamadas de rede são para `api.anthropic.com` (`/api/oauth/usage` e `/api/oauth/profile`), a mesma que o próprio Claude Code faz, e para a página pública `status.claude.com/api/v2/summary.json` (sem credencial; dá para desligar nas configurações). Não existe servidor intermediário.
+- O app só **lê** o login que o Claude Code já salvou: `%USERPROFILE%\.claude\.credentials.json` no Windows, Keychain "Claude Code-credentials" no macOS. Ele nunca grava esse token. Quando o login expira, o app abre o próprio Claude Code em segundo plano, sem janela, por alguns segundos, e é ele que renova; dá para desligar em **Configurações → Renovar login automaticamente**.
+- As chamadas de rede do app são para `api.anthropic.com` (`/api/oauth/usage` e `/api/oauth/profile`), a mesma que o próprio Claude Code faz, e para a página pública `status.claude.com/api/v2/summary.json` (sem credencial; dá para desligar nas configurações) e, para saber se há [versão nova](#atualizações), para `api.github.com` (sem credencial nem dados seus; também dá para desligar). O arquivo da atualização vem de `github.com`. Não existe servidor intermediário.
 - No modo Codex o app só **lê** os logs de sessão e o `auth.json` locais do Codex, e envia à interface apenas nome, e-mail e plano. Tokens e credenciais nunca saem do back-end, e o Codex não gera nenhuma chamada de rede.
 - Só enquanto a [janela de terminais](#janela-de-terminais) está aberta (e não minimizada), o app lê a tela visível dos terminais do Claude Code e do Codex, e envia ao terminal ampliado o que você digita. O conteúdo das telas e o que é digitado ficam apenas na memória: não vão para disco, log nem rede.
 - Os [terminais dentro do app](#terminais-dentro-do-app) guardam as últimas 10.000 linhas na memória do processo de cada um, até a IA ser encerrada. Só o seu usuário, nesta máquina, consegue se conectar a eles.
@@ -146,7 +164,7 @@ Se o app já foi apagado: desinstale **Claude + Codex Usage (botão direito)** e
 2. *(opcional)* Codex conectado ao ChatGPT neste computador, para o modo Codex.
 3. Windows 10 (versão 1809 ou mais nova) ou 11, com o Microsoft Edge WebView2 Runtime, que já vem no Windows 11 e na maioria dos Windows 10 atualizados. Nada mais precisa ser instalado: o .exe já inclui o runtime do Visual C++. No macOS, versão 11 ou mais nova.
 
-> O token OAuth expira mais ou menos a cada hora, e o Claude Code renova sozinho quando está em uso. Se você ficar horas sem usar o Claude Code, o painel mostra a última leitura e avisa. Basta abrir o Claude Code para o app voltar a atualizar.
+> O token OAuth expira mais ou menos a cada hora, e o Claude Code renova sozinho quando está em uso. Se você ficar horas sem usá-lo, o app o abre em segundo plano para renovar o login. Se isso falhar ou estiver desligado, o painel mostra a última leitura e avisa; basta abrir o Claude Code para o app voltar a atualizar.
 
 ## Como gerar o executável
 
@@ -158,8 +176,8 @@ powershell -ExecutionPolicy Bypass -File .\build-windows.ps1
 
 O script instala o que faltar via `winget` (Node.js, Rust e VS Build Tools C++) e compila. A saída fica em `release\`:
 
-- `Claude + Codex Usage.exe`: executável único (~6–10 MB), roda sem instalar.
-- `Claude + Codex Usage_1.0.0_x64-setup.exe` / `.msi`: instaladores, opcionais.
+- `Claude + Codex Usage.exe`: executável único (~13 MB), roda sem instalar.
+- `Claude + Codex Usage_<versão>_x64-setup.exe` / `.msi`: instaladores, opcionais.
 
 A extensão do menu do Windows 11 é gerada antes por `build-extensao.ps1` (o `build-windows.ps1` já o chama) e vai dentro do `.exe`. Ela precisa do Windows SDK (`makeappx.exe` e `signtool.exe`, instalados junto com o Build Tools); sem ele o app é gerado sem a extensão e usa o menu de registro. Os comandos `claude` e `codex` interceptados são gerados por `build-terminal.ps1`, também embutidos no `.exe`. Se for compilar com `npx tauri build`, rode os dois scripts antes.
 
@@ -171,7 +189,9 @@ A extensão do menu do Windows 11 é gerada antes por `build-extensao.ps1` (o `b
 
 ### Pelo GitHub Actions
 
-O workflow `.github/workflows/build.yml` gera os pacotes de Windows e macOS. Para rodar, use **Actions → Build → Run workflow** ou crie uma tag `v*`.
+O workflow `.github/workflows/build.yml` gera os pacotes de Windows e macOS. Para só gerar, use **Actions → Build (Windows + macOS) → Run workflow**. Uma tag `v*` também **publica a release**, e é ela que faz o app avisar quem já o usa.
+
+Antes de criar a tag, ponha a mesma versão em `src-tauri/Cargo.toml` e no `package.json`. O workflow para se a tag for diferente.
 
 ## Problemas comuns
 
@@ -200,12 +220,14 @@ check-revoke = false
 npm install
 npm run dev        # interface no navegador com dados de demonstração (http://localhost:1420)
 npm run app:dev    # app completo (Tauri) com hot-reload
+npx tsc --noEmit   # tipos da interface
+node --test tests/*.test.cjs   # testes da interface
 cargo test --manifest-path src-tauri/Cargo.toml
 cargo test --manifest-path src-tauri/shell-ext/Cargo.toml   # menu do Windows 11 (só carrega a DLL)
 cargo test --manifest-path src-tauri/terminal-host/Cargo.toml   # comandos interceptados
 ```
 
-No modo navegador dá para simular estados pela URL: `?view=widget&five=92`, `?view=panel&error=auth`, `?view=panel&plan=team` (conta de organização; o padrão é uma conta individual Max).
+No modo navegador dá para simular estados pela URL: `?view=widget&five=92`, `?view=panel&error=auth`, `?view=panel&plan=team` (conta de organização; o padrão é uma conta individual Max), `?view=monitor&n=9` (terminais), `?view=panel&update=1` (versão nova).
 
 Para inspecionar o que o back-end está lendo, rode com `CLAUDE_USAGE_DEBUG=1`. O snapshot completo sai no stderr a cada ciclo.
 
@@ -219,6 +241,7 @@ src-tauri/ (Rust, dentro do mesmo executável)
   poller.rs        loop: logs a cada 30s, API no intervalo configurado, backoff em 429, notificações
   windows.rs       widget/painel: posição por monitor, área útil, arrastar, auto-ocultar
   tray.rs          ícone/menu da bandeja, tooltip com %
+  updates.rs       versão nova no GitHub; updates/ baixa, confere, troca o .exe e reabre
   codex.rs         leitura incremental de ~/.codex/sessions (limites, tokens, perfil do auth.json)
   context_menu.rs  chave "Abrir com IA": extensão do Windows 11 ou menu de registro
   sessions.rs      terminais abertos: projeto, estado, tela
@@ -237,7 +260,7 @@ src/ (TypeScript + CSS, sem framework; xterm.js no terminal ampliado)
   lib/normalize.ts interpreta o payload de uso de forma tolerante (campos novos aparecem sozinhos)
 ```
 
-**Por que Tauri 2:** usa o WebView do sistema em vez de embutir um Chromium. O binário fica em ~6–10 MB e usa ~30–50 MB de RAM, contra 150 MB+ do Electron. A lógica fica em Rust nativo.
+**Por que Tauri 2:** usa o WebView do sistema em vez de embutir um Chromium. O binário fica em ~13 MB e usa ~30–50 MB de RAM, contra 150 MB+ do Electron. A lógica fica em Rust nativo.
 
 ### Observações
 

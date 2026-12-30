@@ -7,6 +7,7 @@ import { claudeMark, providerMark } from "../lib/brand";
 import { applyPrefs } from "../lib/prefs";
 import type { LimitWindow, Settings, Snapshot, Totals } from "../lib/types";
 import { mountLostTerminals } from "./lost-terminals";
+import { mountUpdateNotice, updateCardHtml } from "./update-notice";
 import { accountSwitch, backHtml, codexAccounts, miniUsage, renderAccounts } from "./panel-accounts";
 
 const I = {
@@ -53,6 +54,7 @@ export function mountPanel(root: HTMLElement) {
     </header>
     <div class="acct" id="acct"></div>
     <div class="banner" id="banner" hidden></div>
+    <div class="lost" id="update" hidden></div>
     <div class="lost" id="lost" hidden></div>
     <nav class="tabs" role="tablist">
       <div class="tab-ind" id="tab-ind"></div>
@@ -672,6 +674,10 @@ export function mountPanel(root: HTMLElement) {
   }
 
   // ------------------------------------------------------------ configurações
+  const updates = mountUpdateNotice($("#update"), () => {
+    if ($("#sheet").classList.contains("open")) renderSheet();
+  });
+
   function openSheet(open: boolean) {
     const sh = $("#sheet");
     if (open) renderSheet(false);
@@ -766,7 +772,7 @@ export function mountPanel(root: HTMLElement) {
           <div class="row"><label>Restaurar atalho</label><button class="btn" data-act-s="reset-shortcut">PgUp</button></div>
         </div>
         <div class="card">
-          <h3>Atualização</h3>
+          <h3>Consulta de uso</h3>
           <div class="row"><label>Consultar limites do plano a cada<small>Logs locais são lidos a cada 30 s</small></label>
             ${seg("refreshSecs", st.refreshSecs, [[60, "1 min"], [180, "3 min"], [300, "5 min"], [600, "10 min"]])}</div>
         </div>
@@ -811,6 +817,7 @@ export function mountPanel(root: HTMLElement) {
             <div class="seg" data-multi="thresholds">${[50, 75, 90, 95].map((t) => `<button data-v="${t}" class="${st.thresholds.includes(t) ? "on" : ""}">${t}%</button>`).join("")}</div></div>
         </div>
         ${contextMenuCard(st)}
+        ${updateCardHtml(updates.state(), st, s?.appVersion ?? "", sw)}
         <div class="card about">
           ${isCodex() ? `<div class="about-logo">${providerMark("codex")}</div><b>Claude + Codex Usage</b> v${esc(s?.appVersion ?? "")}<br>Fonte: ${esc(L?.roots.join(", ") ?? "~/.codex/sessions")}<br>${L ? `${int(L.files)} arquivos · ${int(L.records)} registros` : "Sem registros locais"}` : `
           <div class="about-logo">${claudeMark()}</div>
@@ -885,6 +892,7 @@ export function mountPanel(root: HTMLElement) {
     if (act === "finish-removal") return changeContextMenu(false);
     if (act === "reset-shortcut") return saveSettings({ providerShortcut: "PageUp" });
     if (act === "reset-pos") invoke("reset_widget_position");
+    if (act?.startsWith("update-")) return updates.act(act.slice("update-".length));
     if (act === "quit") invoke("quit_app");
   });
 

@@ -35,6 +35,14 @@ jobs:
             src-tauri/shell-ext -> target
             src-tauri/terminal-host -> target
 
+      # o app compara a própria versão com a da release: número errado = aviso errado para todos
+      - name: A tag é a versão do app
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"\r\{0,1\}$/\1/p' src-tauri/Cargo.toml | head -1)
+          [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "::error::a tag $GITHUB_REF_NAME não é a versão do Cargo.toml (v$version)"; exit 1; }
+
       - run: npm ci
 
       # a pasta padrão usa o nome curto (RUNNER~1), e os testes comparam caminhos completos

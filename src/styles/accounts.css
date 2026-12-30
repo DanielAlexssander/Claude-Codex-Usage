@@ -48,6 +48,7 @@
 .lost[hidden] { display: none; }
 .lost-main { flex: 1 1 200px; min-width: 0; }
 .lost-main > b { font-size: 12px; }
+.lost-main > small { display: block; margin-top: 2px; color: var(--text-2); font-size: inherit; }
 .lost ul { max-height: 96px; margin: 4px 0 0; padding: 0; overflow-y: auto; list-style: none; }
 .lost li { overflow: hidden; color: var(--text-2); text-overflow: ellipsis; white-space: nowrap; }
 .lost li b { margin-right: 6px; color: var(--text-1); font-weight: 600; }

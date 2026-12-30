@@ -1,6 +1,7 @@
 [package]
 name = "claude-usage"
-version = "1.0.0"
+# a versão do app: a mesma da tag da release (o workflow confere) e a do package.json
+version = "1.8.0"
 description = "Widget de uso do Claude Code para qualquer assinatura (Pro, Max, Team, Enterprise)"
 authors = ["Claude + Codex Usage"]
 edition = "2021"
@@ -32,6 +33,9 @@ portable-pty = "0.9"
 tauri-plugin-global-shortcut = "2"
 # comandos claude e codex interceptados: só o protocolo e a conexão; o programa vai embutido (build.rs)
 terminal-host = { path = "terminal-host", default-features = false }
+# atualização do app: comparar versões e conferir o arquivo baixado
+semver = "1"
+sha2 = "0.10"
 sysinfo = { version = "0.36.1", default-features = false, features = ["system"] }
 
 [target.'cfg(windows)'.dependencies]

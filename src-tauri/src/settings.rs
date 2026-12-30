@@ -47,6 +47,10 @@ pub struct Settings {
     pub restore_terminals: bool,
     /// Os comandos `claude` e `codex` abrem em terminais que o app também controla (Windows).
     pub intercept_commands: bool,
+    /// Consulta as releases do GitHub e avisa quando houver versão nova.
+    pub update_check: bool,
+    /// Baixa e instala a versão nova sem perguntar, quando o app não está em uso (Windows).
+    pub auto_update: bool,
 }
 
 impl Default for Settings {
@@ -73,6 +77,8 @@ impl Default for Settings {
             service_status: true,
             restore_terminals: true,
             intercept_commands: true,
+            update_check: true,
+            auto_update: false,
         }
     }
 }
@@ -140,6 +146,7 @@ mod tests {
         let old: Settings = serde_json::from_str(r#"{"theme":"dark"}"#).unwrap();
         assert_eq!(old.provider, "claude");
         assert_eq!(old.provider_shortcut, "PageUp");
+        assert!(old.update_check && !old.auto_update, "atualizar sozinho é escolha do usuário");
         let invalid = Settings { provider: "invalid".into(), provider_shortcut: "not-a-key".into(), ..Settings::default() }.sanitized();
         assert_eq!(invalid.provider, "claude");
         assert_eq!(invalid.provider_shortcut, "PageUp");

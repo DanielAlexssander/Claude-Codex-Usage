@@ -142,6 +142,16 @@ export interface Snapshot {
   appVersion: string;
 }
 
+/** versão nova do app (ver `src-tauri/src/updates.rs`) */
+export interface UpdateState {
+  version: string | null;
+  canInstall: boolean;
+  checking: boolean;
+  installing: boolean;
+  error: string | null;
+  checkedAt: number | null;
+}
+
 export interface Settings {
   provider: "claude" | "codex";
   providerShortcut: string;
@@ -169,6 +179,10 @@ export interface Settings {
   restoreTerminals: boolean;
   /** os comandos `claude` e `codex` abrem em terminais que o app também controla (Windows) */
   interceptCommands: boolean;
+  /** consulta o GitHub e avisa quando houver versão nova do app */
+  updateCheck: boolean;
+  /** instala a versão nova sem perguntar quando o app não está em uso (Windows) */
+  autoUpdate: boolean;
   /** este executável traz os comandos interceptados */
   interceptAvailable?: boolean;
   interceptFailed?: boolean;

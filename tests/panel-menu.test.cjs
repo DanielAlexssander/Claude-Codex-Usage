@@ -39,7 +39,12 @@ async function mount(settings, commands = {}) {
   const calls = [], events = new Map();
   const noop = () => '';
   const anything = new Proxy({}, { get: () => noop });
+  const updateActions = [];
   const mocks = {
+    './update-notice': {
+      mountUpdateNotice: () => ({ state: () => ({}), act: action => updateActions.push(action) }),
+      updateCardHtml: (state, prefs, version, sw) => sw('autoUpdate', prefs.autoUpdate),
+    },
     '../lib/ipc': {
       invoke(cmd, args) {
         calls.push([cmd, args]);
@@ -72,7 +77,7 @@ async function mount(settings, commands = {}) {
   const click = name => clickOn('[data-sw]', { sw: name });
   const press = name => clickOn('[data-act-s]', { actS: name });
   const openTerminals = () => root.querySelector('#btn-terminals').listeners.get('click')();
-  return { html: () => sheet.innerHTML, click, press, calls, events, openTerminals };
+  return { html: () => sheet.innerHTML, click, press, calls, events, openTerminals, updateActions };
 }
 
 const rowOf = (html, name) => html.split('<div class="row').find(r => r.includes(`data-sw="${name}"`));
@@ -237,6 +242,14 @@ test('"Concluir remoção" tenta remover de novo', async () => {
   assert.deepEqual(sentMenu(panel), [false, false]);
   assert.equal(buttonOf(panel.html(), 'finish-removal'), null);
   assert.doesNotMatch(panel.html(), /foi negada/);
+});
+
+test('o cartão da versão está nas configurações e os botões dele chegam ao aviso', async () => {
+  const panel = await mount({ ...baseSettings, autoUpdate: true });
+  assert.match(panel.html(), /data-sw="autoUpdate" aria-checked="true"/);
+  await panel.press('update-install');
+  await panel.press('update-check');
+  assert.deepEqual(panel.updateActions, ['install', 'check']);
 });
 
 test('o botão dos terminais ignora cliques enquanto a janela está abrindo', async () => {

@@ -21,6 +21,7 @@ import { createCard, type Card } from "./monitor-card";
 import { createZoom, ZOOM_TEMPLATE } from "./monitor-zoom";
 import { createSaves, SAVE_BAR_TEMPLATE, SAVED_TEMPLATE, SEE_SAVES_TEMPLATE } from "./saves";
 import { createTerminalMenu, MENU_TEMPLATE } from "./terminal-menu";
+import { mountUpdateNotice } from "./update-notice";
 
 const GRID_GAP = 14;
 /** espaço da barra de rolagem quando a grade não cabe inteira */
@@ -63,6 +64,7 @@ const TEMPLATE = `
         <button class="mon-btn" id="full" title="Tela cheia (F11)">${ICON_FULL}<span>Tela cheia</span></button>
       </div>
     </header>
+    <div class="lost" id="update" hidden></div>
     <div class="lost" id="lost" hidden></div>
     <main class="mon-main">
       <div class="mon-area" id="area">
@@ -377,6 +379,7 @@ export function mountMonitor(root: HTMLElement) {
   });
   showMode();
   mountLostTerminals($("#lost"));
+  mountUpdateNotice($("#update"));
   $("#full").addEventListener("click", () => void toggleFullscreen());
   window.addEventListener("keydown", onKey);
   // a janela pode já estar em tela cheia quando a página é montada

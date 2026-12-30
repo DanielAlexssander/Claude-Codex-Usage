@@ -5,6 +5,9 @@ use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 
 const OPEN_TERMINAL: &str = "--open-terminal";
+/// `--is-version 1.8.0`: sai com 0 se este executável é essa versão. A versão em uso roda isto no
+/// arquivo novo antes de trocar (ver `updates::install::probe`): toda versão futura precisa responder.
+pub const IS_VERSION: &str = "--is-version";
 const OPEN_TERMINAL_USAGE: &str = "Uso: --open-terminal <claude|claude-code|claude-chrome|codex|codex1|codex2|codex3> <pasta>";
 
 /// `Some(código)`: era um subcomando e o processo deve encerrar; `None`: abre o app normalmente.
@@ -12,6 +15,7 @@ const OPEN_TERMINAL_USAGE: &str = "Uso: --open-terminal <claude|claude-code|clau
 pub fn handle(args: &[OsString]) -> Option<i32> {
     match args.first()?.to_str()? {
         OPEN_TERMINAL => Some(open_terminal(&args[1..])),
+        IS_VERSION => Some(i32::from(args.get(1).is_none_or(|v| v != env!("CARGO_PKG_VERSION")))),
         console::SNAPSHOT_FLAG => Some(console::run_helper()),
         _ => None,
     }
@@ -67,6 +71,13 @@ mod tests {
     fn normal_startup_is_not_a_subcommand() {
         assert_eq!(handle(&args(&[])), None);
         assert_eq!(handle(&args(&["--autostart"])), None);
+    }
+
+    #[test]
+    fn tells_its_version_to_who_is_updating() {
+        assert_eq!(handle(&args(&[IS_VERSION, env!("CARGO_PKG_VERSION")])), Some(0));
+        assert_eq!(handle(&args(&[IS_VERSION, "0.0.1"])), Some(1));
+        assert_eq!(handle(&args(&[IS_VERSION])), Some(1));
     }
 
     #[test]

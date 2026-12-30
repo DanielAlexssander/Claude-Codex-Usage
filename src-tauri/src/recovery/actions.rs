@@ -284,6 +284,11 @@ impl Recovery {
         Ok(Operation(&self.operating))
     }
 
+    /// Salvando, fechando ou reabrindo terminais agora?
+    pub fn is_operating(&self) -> bool {
+        self.operating.load(Ordering::Acquire)
+    }
+
     pub fn saved_sets(&self) -> Result<Vec<SavedSet>, String> {
         Ok(self.shelf.all()?.list.iter().map(SavedSet::from).collect())
     }

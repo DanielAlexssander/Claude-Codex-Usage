@@ -153,6 +153,9 @@ pub fn update(app: &AppHandle) {
         }
     }
     drop(snap);
+    if let Some(version) = app.try_state::<crate::updates::Updates>().and_then(|u| u.version()) {
+        tip.push_str(&format!("\nVersão {version} disponível"));
+    }
     let _ = tray.set_tooltip(Some(tip));
     #[cfg(target_os = "macos")]
     {

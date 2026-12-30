@@ -33,6 +33,7 @@ mod status;
 mod system_dir;
 mod terminal;
 mod tray;
+mod updates;
 mod windows;
 
 use serde::Serialize;
@@ -107,7 +108,7 @@ fn get_settings(app: AppHandle) -> SettingsPayload {
 fn update_settings(app: AppHandle, settings: Settings) -> SettingsPayload {
     let st = app.state::<AppState>();
     let new = settings.sanitized();
-    let (widget_changed, interval_changed, intercept_changed, visible) = {
+    let (widget_changed, interval_changed, intercept_changed, updates_changed, visible) = {
         let mut cur = st.settings.lock().unwrap();
         // trocar o estilo (círculo/ilha) ou a borda da ilha reposiciona e redimensiona a janela
         let wc = cur.widget_visible != new.widget_visible
@@ -115,9 +116,10 @@ fn update_settings(app: AppHandle, settings: Settings) -> SettingsPayload {
             || cur.island_edge != new.island_edge;
         let ic = cur.refresh_secs != new.refresh_secs || cur.service_status != new.service_status;
         let intercept = cur.intercept_commands != new.intercept_commands;
+        let updates = cur.update_check != new.update_check || cur.auto_update != new.auto_update;
         let pos = cur.widget_pos; // posição é controlada pelo arrasto, não pelo front
         *cur = Settings { widget_pos: pos, initialized: true, ..new };
-        (wc, ic, intercept, cur.widget_visible)
+        (wc, ic, intercept, updates, cur.widget_visible)
     };
     st.save_settings_now();
     if widget_changed {
@@ -129,6 +131,9 @@ fn update_settings(app: AppHandle, settings: Settings) -> SettingsPayload {
     }
     if interval_changed {
         st.wake.notify_one();
+    }
+    if updates_changed {
+        app.state::<updates::Updates>().wake();
     }
     tray::sync_checks(&app);
     emit_settings(&app);
@@ -418,6 +423,7 @@ pub fn run() {
     if let Some(code) = cli::handle(&args) {
         std::process::exit(code);
     }
+    updates::wait_for_previous(&args);
     std::panic::set_hook(Box::new(|info| {
         startup::fatal(&format!("Erro inesperado (v{})", env!("CARGO_PKG_VERSION")), &info.to_string());
     }));
@@ -444,6 +450,7 @@ pub fn run() {
         .manage(AppState::new(config_dir, cache_dir))
         .manage(sessions::Terminals::default())
         .manage(hosted::Hosted::default())
+        .manage(updates::Updates::default())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             diag_log("app aberto de novo enquanto já rodava: mostrando o painel desta instância");
             windows::show_panel(app, None);
@@ -557,6 +564,7 @@ pub fn run() {
             presentation::start_watcher(handle.clone());
             island::start_watcher(handle.clone());
             recovery::start(handle.clone());
+            updates::start(handle.clone());
             tauri::async_runtime::spawn(poller::run(handle));
             startup::UI_READY.store(true, std::sync::atomic::Ordering::Relaxed);
             Ok(())
@@ -602,6 +610,10 @@ pub fn run() {
             saves_commands::reopen_saved_terminals,
             saves_commands::rename_saved_terminals,
             saves_commands::delete_saved_terminals,
+            updates::get_update,
+            updates::check_update,
+            updates::install_update,
+            updates::open_update_page,
             quit_app
         ])
         .build(tauri::generate_context!());
@@ -631,6 +643,10 @@ pub fn run() {
                 if let Some(st) = app.try_state::<AppState>() {
                     st.save_settings_now();
                     st.save_cache();
+                }
+                // por último: a versão nova lê o que acabou de ser salvo
+                if let Some(updates) = app.try_state::<updates::Updates>() {
+                    updates.relaunch_if_updated();
                 }
             }
             _ => {}

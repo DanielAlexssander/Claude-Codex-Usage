@@ -529,7 +529,7 @@ dependencies = [
 
 [[package]]
 name = "claude-usage"
-version = "1.0.0"
+version = "1.8.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -537,8 +537,10 @@ dependencies = [
  "log",
  "portable-pty",
  "reqwest 0.12.28",
+ "semver",
  "serde",
  "serde_json",
+ "sha2",
  "sysinfo",
  "tauri",
  "tauri-build",

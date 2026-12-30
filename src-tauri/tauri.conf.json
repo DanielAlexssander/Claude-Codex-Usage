@@ -1,7 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Claude + Codex Usage",
-  "version": "1.0.0",
   "identifier": "com.claudeusage.widget",
   "build": {
     "beforeDevCommand": "npm run dev",

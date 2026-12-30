@@ -4,6 +4,7 @@ import type { KeyInput, LostTerminal, Settings, Snapshot, TerminalScreen } from 
 import { mockAttach, mockDetach, mockWrite } from "./mock-live";
 import { mockSaves, type MockTerminals } from "./mock-saves";
 import { mockTerminals } from "./mock-terminals";
+import { mockUpdate } from "./mock-update";
 
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -76,6 +77,8 @@ let mockSettings: Settings = {
   serviceStatus: true,
   restoreTerminals: true,
   interceptCommands: true,
+  updateCheck: true,
+  autoUpdate: false,
   interceptAvailable: true,
   shortcutKeys: "Control+Alt+U",
   shortcutFailed: new URLSearchParams(location.search).get("shortcutfail") === "1",
@@ -205,7 +208,7 @@ function mockClaudeSnapshot(): Snapshot {
     stale: false,
     service: mockService(q.get("svc"), now),
     claudeVersion: "2.1.4",
-    appVersion: "1.0.0",
+    appVersion: "1.8.0",
   };
 }
 
@@ -303,6 +306,11 @@ async function mockInvoke(cmd: string, args?: Record<string, unknown>): Promise<
       return null;
     case "get_terminals":
       return mockTerminalList();
+    case "get_update":
+    case "check_update":
+    case "install_update":
+    case "open_update_page":
+      return mockUpdate(cmd);
     case "get_saved_terminals":
     case "save_terminals":
     case "save_and_close_terminals":
