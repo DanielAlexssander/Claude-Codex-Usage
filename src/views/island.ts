@@ -19,6 +19,7 @@ const svg = (body: string, box = 16) =>
 const ICON = {
   swap: svg(`<path d="M3 5.5h9.5M10 3l2.5 2.5L10 8M13 10.5H3.5M6 8l-2.5 2.5L6 13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>`),
   refresh: svg(`<path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>`),
+  terminal: svg(`<rect x="1.8" y="2.8" width="12.4" height="10.4" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M4.5 6l2 2-2 2M8.5 10.2h3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>`),
   panel: svg(`<rect x="2.5" y="2.5" width="11" height="11" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M2.5 6h11" stroke="currentColor" stroke-width="1.5"/>`),
   gear: svg(`<circle cx="8" cy="8" r="2.2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M3.6 12.4l1.1-1.1M11.3 4.7l1.1-1.1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>`),
 };
@@ -64,6 +65,7 @@ export function mountIsland(root: HTMLElement, initial: Settings) {
         <div class="isl-acts">
           <button data-act="provider" title="Alternar Claude / Codex">${ICON.swap}<span>Alternar</span></button>
           <button data-act="refresh" title="Atualizar agora">${ICON.refresh}<span>Atualizar</span></button>
+          <button data-act="terminals" title="Ver terminais das IAs">${ICON.terminal}<span>Terminais</span></button>
           <button data-act="panel" title="Abrir o painel">${ICON.panel}<span>Painel</span></button>
           <button data-act="settings" title="Configurações">${ICON.gear}<span>Ajustes</span></button>
         </div>
@@ -206,10 +208,27 @@ export function mountIsland(root: HTMLElement, initial: Settings) {
   }
 
   // ---------- ações ----------
+  // criar a janela demora: cliques repetidos nesse meio-tempo são ignorados
+  let openingTerminals = false;
+  async function openTerminals() {
+    if (openingTerminals) return;
+    openingTerminals = true;
+    try {
+      await invoke("open_monitor");
+    } catch (error) {
+      console.error("Falha ao abrir a janela de terminais:", error);
+      // fica no lugar dos limites até a próxima leitura
+      rows.innerHTML = `<p class="isl-msg">Não foi possível abrir os terminais. ${esc(String(error))}</p>`;
+    } finally {
+      openingTerminals = false;
+    }
+  }
+
   isl.addEventListener("click", (e) => {
     const act = (e.target as HTMLElement).closest<HTMLElement>("[data-act]")?.dataset.act;
     if (act === "provider") invoke("toggle_provider");
     else if (act === "refresh") invoke("refresh_now");
+    else if (act === "terminals") openTerminals();
     else if (act === "panel") invoke("toggle_panel");
     else if (act === "settings") invoke("open_settings");
   });

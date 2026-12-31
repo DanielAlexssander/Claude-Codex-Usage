@@ -1,7 +1,7 @@
 [package]
 name = "claude-usage"
 # a versão do app: a mesma da tag da release (o workflow confere) e a do package.json
-version = "1.9.1"
+version = "1.10.0"
 description = "Widget de uso do Claude Code para qualquer assinatura (Pro, Max, Team, Enterprise)"
 authors = ["Claude + Codex Usage"]
 edition = "2021"

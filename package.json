@@ -1,7 +1,7 @@
 {
   "name": "claude-usage",
   "private": true,
-  "version": "1.9.1",
+  "version": "1.10.0",
   "type": "module",
   "description": "Widget de uso do Claude Code para qualquer assinatura (Pro, Max, Team, Enterprise)",
   "scripts": {

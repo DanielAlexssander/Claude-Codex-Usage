@@ -17,7 +17,7 @@ const PAD: f64 = 10.0;
 const COLLAPSED_H: (f64, f64) = (128.0, 36.0);
 const COLLAPSED_V: (f64, f64) = (36.0, 112.0);
 /// Ilha aberta (px lógicos). Igual ao `island.css`.
-const EXPANDED: (f64, f64) = (300.0, 176.0);
+const EXPANDED: (f64, f64) = (300.0, 184.0);
 /// Janela fixa: a ilha aberta mais a folga.
 pub const WINDOW: (f64, f64) = (EXPANDED.0 + 2.0 * PAD, EXPANDED.1 + 2.0 * PAD);
 
@@ -234,24 +234,24 @@ mod tests {
     #[test]
     fn window_is_centered_on_each_edge() {
         let size = scaled(WINDOW, 1.0);
-        assert_eq!(size, (320, 196));
+        assert_eq!(size, (320, 204));
         assert_eq!(window_pos(Edge::Top, WA, size), (800, 0));
-        assert_eq!(window_pos(Edge::Bottom, WA, size), (800, 844));
-        assert_eq!(window_pos(Edge::Left, WA, size), (0, 422));
-        assert_eq!(window_pos(Edge::Right, WA, size), (1600, 422));
+        assert_eq!(window_pos(Edge::Bottom, WA, size), (800, 836));
+        assert_eq!(window_pos(Edge::Left, WA, size), (0, 418));
+        assert_eq!(window_pos(Edge::Right, WA, size), (1600, 418));
     }
 
     #[test]
     fn pill_hugs_the_chosen_edge_and_scales() {
-        let win = Rect { x: 800, y: 0, w: 320, h: 196 };
+        let win = Rect { x: 800, y: 0, w: 320, h: 204 };
         assert_eq!(pill_rect(Edge::Top, false, win, 1.0), Rect { x: 896, y: 10, w: 128, h: 36 });
-        assert_eq!(pill_rect(Edge::Top, true, win, 1.0), Rect { x: 810, y: 10, w: 300, h: 176 });
-        assert_eq!(pill_rect(Edge::Bottom, false, win, 1.0), Rect { x: 896, y: 150, w: 128, h: 36 });
-        let side = Rect { x: 0, y: 422, w: 320, h: 196 };
+        assert_eq!(pill_rect(Edge::Top, true, win, 1.0), Rect { x: 810, y: 10, w: 300, h: 184 });
+        assert_eq!(pill_rect(Edge::Bottom, false, win, 1.0), Rect { x: 896, y: 158, w: 128, h: 36 });
+        let side = Rect { x: 0, y: 418, w: 320, h: 204 };
         assert_eq!(pill_rect(Edge::Left, false, side, 1.0), Rect { x: 10, y: 464, w: 36, h: 112 });
-        let right = Rect { x: 1600, y: 422, w: 320, h: 196 };
+        let right = Rect { x: 1600, y: 418, w: 320, h: 204 };
         assert_eq!(pill_rect(Edge::Right, false, right, 1.0), Rect { x: 1874, y: 464, w: 36, h: 112 });
-        let hi = Rect { x: 0, y: 0, w: 480, h: 294 };
+        let hi = Rect { x: 0, y: 0, w: 480, h: 306 };
         assert_eq!(pill_rect(Edge::Top, false, hi, 1.5), Rect { x: 144, y: 15, w: 192, h: 54 });
     }
 
