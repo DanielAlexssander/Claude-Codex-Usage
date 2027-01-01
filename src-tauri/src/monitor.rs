@@ -1,4 +1,4 @@
-//! Janela "Terminais de IA": o painel que espelha os terminais abertos.
+//! Janela "Agentes": o painel que espelha os terminais abertos.
 
 use crate::diag_log;
 use crate::hosted::{self, Hosted};
@@ -12,7 +12,7 @@ use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 
 pub const MONITOR: &str = "monitor";
 const URL: &str = "index.html?view=monitor";
-const TITLE: &str = "Terminais de IA";
+const TITLE: &str = "Agentes";
 const SIZE: (f64, f64) = (1280.0, 800.0); // px lógicos
 const MIN_SIZE: (f64, f64) = (720.0, 480.0);
 /// Mesmo fundo da interface (#151614), para a janela não piscar em branco ao abrir.
@@ -35,7 +35,7 @@ pub fn open(app: &AppHandle) -> Result<(), String> {
     };
     result.map_err(|e| {
         diag_log(&format!("janela dos terminais: {e}"));
-        "Não foi possível abrir a janela dos terminais.".into()
+        "Não foi possível abrir a janela de agentes.".into()
     })
 }
 
@@ -81,7 +81,7 @@ fn create(app: &AppHandle) -> tauri::Result<()> {
 }
 
 fn open_window(app: &AppHandle) -> Result<WebviewWindow, String> {
-    app.get_webview_window(MONITOR).ok_or_else(|| "A janela dos terminais não está aberta.".into())
+    app.get_webview_window(MONITOR).ok_or_else(|| "A janela de agentes não está aberta.".into())
 }
 
 pub fn is_fullscreen(app: &AppHandle) -> Result<bool, String> {

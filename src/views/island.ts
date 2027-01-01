@@ -65,7 +65,7 @@ export function mountIsland(root: HTMLElement, initial: Settings) {
         <div class="isl-acts">
           <button data-act="provider" title="Alternar Claude / Codex">${ICON.swap}<span>Alternar</span></button>
           <button data-act="refresh" title="Atualizar agora">${ICON.refresh}<span>Atualizar</span></button>
-          <button data-act="terminals" title="Ver terminais das IAs">${ICON.terminal}<span>Terminais</span></button>
+          <button data-act="terminals" title="Ver agentes">${ICON.terminal}<span>Agentes</span></button>
           <button data-act="panel" title="Abrir o painel">${ICON.panel}<span>Painel</span></button>
           <button data-act="settings" title="Configurações">${ICON.gear}<span>Ajustes</span></button>
         </div>
@@ -216,9 +216,9 @@ export function mountIsland(root: HTMLElement, initial: Settings) {
     try {
       await invoke("open_monitor");
     } catch (error) {
-      console.error("Falha ao abrir a janela de terminais:", error);
+      console.error("Falha ao abrir a janela de agentes:", error);
       // fica no lugar dos limites até a próxima leitura
-      rows.innerHTML = `<p class="isl-msg">Não foi possível abrir os terminais. ${esc(String(error))}</p>`;
+      rows.innerHTML = `<p class="isl-msg">Não foi possível abrir os agentes. ${esc(String(error))}</p>`;
     } finally {
       openingTerminals = false;
     }

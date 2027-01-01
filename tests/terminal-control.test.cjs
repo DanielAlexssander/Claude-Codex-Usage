@@ -18,7 +18,7 @@ const P = load('src/lib/terminal-projects.ts');
 const C = load('src/lib/canvas-layout.ts', { './terminal-projects': P });
 const K = load('src/lib/terminal-keys.ts');
 
-const term = (pid, provider, root, state = 'idle') => ({ pid, provider, root, cwd: root, project: root.split(/[\\/]/).pop(), state });
+const term = (pid, provider, root, state = 'idle') => ({ pid, provider, root, cwd: root, project: root.split(/[\\/]/).filter(Boolean).pop(), state });
 const pids = list => list.map(s => s.pid);
 
 // 1 e 4 no mesmo projeto do Claude; 2 e 5 no projeto aberto também no Codex
@@ -27,15 +27,23 @@ const SESSIONS = [
   term(4, 'claude', 'f:/DEV/api/'), term(5, 'codex', 'F:\\dev\\loja', 'working'), term(6, 'claude', 'F:\\dev\\docs'),
 ];
 
-test('Claude primeiro, Codex depois, com o mesmo projeto lado a lado', () => {
-  same(pids(P.sortTerminals(SESSIONS)), [1, 4, 6, 2, 5, 3]);
+test('ordem alfabética pelo nome do projeto, com o Claude antes do Codex no mesmo nome', () => {
+  // api, api, docs, infra, loja (Claude), loja (Codex)
+  same(pids(P.sortTerminals(SESSIONS)), [1, 4, 6, 3, 2, 5]);
+  same(pids(P.sortTerminals([...SESSIONS].reverse())), [4, 1, 6, 3, 2, 5], 'no mesmo projeto vale a ordem de chegada');
   same(P.sortTerminals([]), []);
   same(pids(SESSIONS), [1, 2, 3, 4, 5, 6], 'a lista original não muda');
 });
 
-test('dois projetos nos dois provedores ficam espelhados na divisa', () => {
-  const list = [term(1, 'codex', '/a'), term(2, 'claude', '/a'), term(3, 'claude', '/b'), term(4, 'codex', '/b')];
-  same(pids(P.sortTerminals(list)), [2, 3, 4, 1]);
+test('a ordem ignora maiúsculas e acentos, e lê os números como números', () => {
+  const names = ['zebra', 'Água', 'app10', 'App2', 'agenda', 'Éden'];
+  const list = names.map((name, i) => term(i, 'claude', `/dev/${name}`));
+  same(P.sortTerminals(list).map(s => s.project), ['agenda', 'Água', 'App2', 'app10', 'Éden', 'zebra']);
+});
+
+test('pastas de nome igual em lugares diferentes não se misturam', () => {
+  const list = [term(1, 'claude', '/b/app'), term(2, 'claude', '/a/app'), term(3, 'codex', '/b/app'), term(4, 'claude', '/b/app')];
+  same(pids(P.sortTerminals(list)), [2, 1, 4, 3]);
 });
 
 test('só projetos com mais de um terminal têm cor, estável na ordem', () => {
@@ -44,16 +52,20 @@ test('só projetos com mais de um terminal têm cor, estável na ordem', () => {
   same([...P.projectColors([...SESSIONS].reverse())], [...colors]);
 });
 
-test('canvas: ninguém se sobrepõe e o projeto dos dois lados fica na mesma linha', () => {
+test('canvas: ninguém se sobrepõe e cada grupo segue a ordem alfabética', () => {
   const at = C.autoLayout(SESSIONS);
   const points = [...at.values()];
   assert.equal(points.length, SESSIONS.length);
   points.forEach((a, i) => points.slice(i + 1).forEach(b =>
     assert.ok(Math.abs(a.x - b.x) >= C.CARD_W || Math.abs(a.y - b.y) >= C.CARD_H, 'cartões separados')));
-  assert.equal(at.get(2).y, at.get(5).y);
+  // lido da esquerda para a direita, de cima para baixo
+  const read = provider => SESSIONS.filter(s => s.provider === provider)
+    .sort((a, b) => at.get(a.pid).y - at.get(b.pid).y || at.get(a.pid).x - at.get(b.pid).x).map(s => s.project);
+  same([read('claude'), read('codex')], [['api', 'api', 'docs', 'loja'], ['infra', 'loja']]);
   const [claude, codex] = C.groupFrames(SESSIONS, at);
   same([claude.provider, claude.count, codex.provider, codex.count], ['claude', 4, 'codex', 2]);
   assert.ok(claude.x + claude.w < codex.x, 'grupos separados');
+  same([claude.y, codex.y], [-60, -60], 'os dois grupos começam no topo');
   same(C.groupFrames(SESSIONS.filter(s => s.provider === 'codex'), at).length, 1);
 });
 

@@ -7,7 +7,7 @@ Widget de desktop (Windows e macOS) que mostra o uso do **Claude Code** em qualq
 ![Painel, nos temas escuro e claro](docs/preview-painel.png)
 ![Painel no estilo ilha](docs/preview-painel-ilha.png)
 ![Widget](docs/preview-widget.png)
-![Janela de terminais](docs/preview-terminais.png)
+![Janela de agentes](docs/preview-terminais.png)
 
 ## O que aparece
 
@@ -25,7 +25,7 @@ Também tem:
 - **Ritmo semanal:** quanto dá para usar por dia útil até o reset semanal (sábado e domingo não contam) e aviso de "acima do ritmo".
 - **Status do Claude:** consulta `status.claude.com` a cada 5 min. Com instabilidade, aparece um aviso no painel e um ponto pulsante no widget.
 - **Atalho global:** `Ctrl + Alt + U` (`⌘⌥U` no macOS) abre e fecha o painel.
-- **Dois estilos de widget:** o **círculo** flutuante, que você arrasta para onde quiser, ou a **ilha**, uma pílula preta no estilo da Ilha Dinâmica do iPhone, centralizada no topo, na base ou numa lateral da tela. Fechada, a ilha mostra a logo e o % e deixa os cliques passarem para o que está embaixo. Ao parar o mouse em cima, ela se expande com os limites de sessão e semana e os botões Alternar, Atualizar, Terminais, Painel e Ajustes. Escolha em **Configurações → Widget flutuante**.
+- **Dois estilos de widget:** o **círculo** flutuante, que você arrasta para onde quiser, ou a **ilha**, uma pílula preta no estilo da Ilha Dinâmica do iPhone, centralizada no topo, na base ou numa lateral da tela. Fechada, a ilha mostra a logo e o % e deixa os cliques passarem para o que está embaixo. Ao parar o mouse em cima, ela se expande com os limites de sessão e semana e os botões Alternar, Atualizar, Agentes, Painel e Ajustes. Escolha em **Configurações → Widget flutuante**.
 - **Dois estilos de painel:** o **clássico** ou a **ilha**. No estilo ilha, uma pílula preta se abre no topo do painel com os anéis da sessão e da semana, encolhe quando você rola a lista e volta ao clicar nela; as abas viram uma barra flutuante. Em **Configurações → Painel** dá para escolher a posição (topo ou base), o limite em destaque, se ela abre sozinha ou só ao clicar e a cor (preta ou a da IA).
 - **Claude e Codex no mesmo app:** o botão **⇄** do painel ou a tecla **PgUp** (configurável) alternam a IA exibida no painel, no widget e na bandeja.
 - **Modo apresentação:** o widget some quando outro app está em tela cheia ou apresentando (Windows) e não aparece em compartilhamento de tela, gravações e prints (Windows 10 2004+ e macOS).
@@ -37,11 +37,11 @@ Também tem:
 
 ## Atualizações
 
-O app consulta a página dele no GitHub (o arquivo `versao.json` da última versão) ao abrir e a cada 6 h. Quando sai uma versão nova, chega uma notificação do sistema e aparece um aviso no painel, na janela de terminais e na dica do ícone da bandeja. **Depois** esconde o aviso daquela versão. Em **Configurações → Versão do app**:
+O app consulta a página dele no GitHub (o arquivo `versao.json` da última versão) ao abrir e a cada 6 h. Quando sai uma versão nova, chega uma notificação do sistema e aparece um aviso no painel, na janela de agentes e na dica do ícone da bandeja. **Depois** esconde o aviso daquela versão. Em **Configurações → Versão do app**:
 
 - **Procurar agora** consulta na hora; **Atualizar agora** instala a versão nova.
 - **Avisar quando houver versão nova** (ligado por padrão) controla a consulta automática.
-- **Atualizar sozinho** (desligado por padrão, só no Windows) baixa a versão nova assim que ela sai e troca o app quando o painel e a janela de terminais estiverem fechados.
+- **Atualizar sozinho** (desligado por padrão, só no Windows) baixa a versão nova assim que ela sai e troca o app quando o painel e a janela de agentes estiverem fechados.
 
 Para atualizar, o app baixa o `.exe` deste repositório, confere o tamanho e o SHA-256 publicados com a versão, testa se o arquivo novo abre, troca pelo atual com o mesmo nome e se abre de novo. Os [terminais dentro do app](#terminais-dentro-do-app) continuam rodando. Se algo falhar, a versão atual fica como estava. A pasta do `.exe` precisa permitir gravação: numa pasta protegida, baixe pela página. No macOS o app só avisa e abre a página.
 
@@ -69,12 +69,12 @@ Os limites de 5 horas e semanal refletem o **último registro local**, com aviso
 
 O painel do Codex mostra nome, e-mail, iniciais e plano no mesmo layout do Claude. Os campos de perfil são lidos do login local em `CODEX_HOME/auth.json` (ou `~/.codex/auth.json`) e atualizados a cada ciclo de leitura. Apenas nome, e-mail e plano são enviados à interface. Se esse arquivo ou os dados de perfil não estiverem disponíveis, o painel mostra uma identificação genérica da conta.
 
-## Janela de terminais
+## Janela de agentes
 
-Mostra, lado a lado, todos os **Claude Code** e **Codex** abertos em terminais: a tela de cada um, a pasta, o assunto e se está **trabalhando**, **aguardando você** (um pedido de permissão ou aprovação) ou **parado**. Um Claude que ainda faz uma pergunta antes de começar (confiar na pasta, entrar na conta) também aparece, como aguardando você. Abra pelo botão de terminal no cabeçalho do painel ou por **Ver terminais das IAs**, no menu da bandeja. A janela abre maximizada; fechá-la não encerra o app.
+Mostra, lado a lado, todos os **Claude Code** e **Codex** abertos em terminais: a tela de cada um, a pasta, o assunto e se está **trabalhando**, **aguardando você** (um pedido de permissão ou aprovação) ou **parado**. Um Claude que ainda faz uma pergunta antes de começar (confiar na pasta, entrar na conta) também aparece, como aguardando você. Abra pelo botão de terminal no cabeçalho do painel ou por **Ver agentes**, no menu da bandeja. A janela abre maximizada; fechá-la não encerra o app.
 
-- **Ordem:** primeiro os do Claude, depois os do Codex, com os terminais do mesmo projeto (o mesmo repositório) lado a lado e marcados com a mesma cor.
-- **Grade ou Canvas:** o canvas é uma área livre com um grupo para o Claude e outro para o Codex, e linhas entre os terminais do mesmo projeto (animadas enquanto algum deles trabalha). Arraste o fundo para andar, use a roda do mouse para aproximar, arraste cartões ou o título de um grupo para reposicionar. **Ajustar** enquadra tudo; **Organizar** desfaz as posições arrastadas.
+- **Ordem:** alfabética, pelo nome do projeto (a pasta do terminal). No mesmo projeto, o Claude vem antes do Codex. No canvas, a ordem vale dentro de cada grupo. Terminais do mesmo repositório são marcados com a mesma cor.
+- **Grade ou Canvas:** o canvas é uma área livre com um grupo para o Claude e outro para o Codex, e linhas entre os terminais do mesmo projeto (animadas enquanto algum deles trabalha). Arraste o fundo para andar, use a roda do mouse para aproximar, arraste cartões ou o título de um grupo para reposicionar. **Ajustar** enquadra tudo; **Organizar** desfaz as posições arrastadas e volta à ordem alfabética.
 - **Botão direito num cartão** (ou Shift+F10): abrir, ir para a janela do terminal, trazer para o app, marcar como visto, abrir outro terminal na mesma pasta (Claude, Claude Chrome, Claude Code Mode ou qualquer conta do Codex), abrir a pasta do projeto, copiar o caminho dela e encerrar (pede confirmação).
 - **Encerrar** termina a IA e fecha também o terminal em que ela rodava (`cmd`, PowerShell ou bash). Um script que chamou a IA não é interrompido: nesse caso a janela fica aberta e o app avisa.
 - **Usar um terminal:** clique num cartão (ou Enter). Nos abertos pelos comandos `claude` e `codex` aparece o terminal completo, com histórico, cores, seleção e mouse; nos outros, um espelho da parte visível da tela (veja [abaixo](#terminais-dentro-do-app)). Nos dois, o que você digita vai para a IA. **Shift+Enter** quebra a linha; com um trecho selecionado, Ctrl+C copia. No terminal completo, um clique num link `http` ou `https` abre o navegador, sem perguntar.
@@ -108,10 +108,10 @@ Para isso o app grava os comandos em `%LOCALAPPDATA%\com.claudeusage.widget\bin`
 
 Enquanto o app está aberto, ele anota a cada minuto quais terminais do Claude Code e do Codex estão abertos. Quando o computador desliga e o app volta a abrir, ele **pergunta se você quer reabri-los**. Com **Sim**, todos voltam na mesma pasta, conta e conversa (`claude --resume`, `codex resume`), com o de atividade mais recente por último, na frente. O modo Chrome e o code mode são mantidos; outras opções de linha de comando, não.
 
-- O conjunto também fica em **Salvos**, na janela de terminais, mesmo respondendo **Não** (são mantidos os 10 automáticos mais recentes; os que você renomear não contam nem saem).
+- O conjunto também fica em **Salvos**, na janela de agentes, mesmo respondendo **Não** (são mantidos os 10 automáticos mais recentes; os que você renomear não contam nem saem).
 - Para a pergunta aparecer sozinha, deixe ligados **Reabrir terminais após queda de luz** e **Iniciar com o Windows**, nas configurações. **Não** descarta a lista.
 - Um terminal aberto há menos de um minuto pode não ter sido anotado.
-- Com a opção desligada, ou se você saiu do app antes de desligar, o painel e a janela de terminais mostram a lista com **Reabrir todos** e **Descartar**.
+- Com a opção desligada, ou se você saiu do app antes de desligar, o painel e a janela de agentes mostram a lista com **Reabrir todos** e **Descartar**.
 - Um pedido que estava em andamento não continua sozinho: a conversa volta e você pede para continuar.
 
 ## Botão direito do Windows
@@ -153,11 +153,11 @@ Se o app já foi apagado: desinstale **Claude + Codex Usage (botão direito)** e
 - O app só **lê** o login que o Claude Code já salvou: `%USERPROFILE%\.claude\.credentials.json` no Windows, Keychain "Claude Code-credentials" no macOS. Ele nunca grava esse token. Quando o login expira, o app abre o próprio Claude Code em segundo plano, sem janela, por alguns segundos, e é ele que renova; dá para desligar em **Configurações → Renovar login automaticamente**.
 - As chamadas de rede do app são para `api.anthropic.com` (`/api/oauth/usage` e `/api/oauth/profile`), a mesma que o próprio Claude Code faz, e para a página pública `status.claude.com/api/v2/summary.json` (sem credencial; dá para desligar nas configurações) e, para saber se há [versão nova](#atualizações) e baixá-la, para `github.com` (sem credencial nem dados seus; também dá para desligar). Se a versão tiver saído sem o `versao.json`, a consulta usa `api.github.com`. Não existe servidor intermediário.
 - No modo Codex o app só **lê** os logs de sessão e o `auth.json` locais do Codex, e envia à interface apenas nome, e-mail e plano. Tokens e credenciais nunca saem do back-end, e o Codex não gera nenhuma chamada de rede.
-- Só enquanto a [janela de terminais](#janela-de-terminais) está aberta (e não minimizada), o app lê a tela visível dos terminais do Claude Code e do Codex, e envia ao terminal ampliado o que você digita. O conteúdo das telas e o que é digitado ficam apenas na memória: não vão para disco, log nem rede.
+- Só enquanto a [janela de agentes](#janela-de-agentes) está aberta (e não minimizada), o app lê a tela visível dos terminais do Claude Code e do Codex, e envia ao terminal ampliado o que você digita. O conteúdo das telas e o que é digitado ficam apenas na memória: não vão para disco, log nem rede.
 - Os [terminais dentro do app](#terminais-dentro-do-app) guardam as últimas 10.000 linhas na memória do processo de cada um, até a IA ser encerrada. Só o seu usuário, nesta máquina, consegue se conectar a eles.
 - Para reabrir terminais depois de uma queda de luz, o app lê os arquivos de sessão em `~/.claude/sessions`, a primeira linha dos registros em `CODEX_HOME/sessions`, os argumentos e as variáveis `CODEX_HOME` e `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` dos processos do Claude e do Codex. Guarda em `terminais.json`, na pasta de configurações, só pasta, identificador da conversa, assunto, conta, modo e hora da última atividade.
 - Os terminais salvos ficam em `salvos.json`, na pasta de configurações: só pasta, conta, assunto, modo, identificação da conversa e hora da última atividade de cada terminal, além da data do salvo e do nome que você der, sem conteúdo.
-- A janela de terminais segue a opção **Aparecer em transmissão de tela**: por padrão, não aparece em compartilhamentos, gravações nem prints.
+- A janela de agentes segue a opção **Aparecer em transmissão de tela**: por padrão, não aparece em compartilhamentos, gravações nem prints.
 - Configurações e cache ficam em `%APPDATA%\com.claudeusage.widget` (Windows) ou `~/Library/Application Support/com.claudeusage.widget` (macOS).
 
 ## Requisitos de uso
@@ -259,7 +259,7 @@ src/ (TypeScript + CSS, sem framework; xterm.js no terminal ampliado)
   views/panel.ts   painel com abas: Visão geral, Atividade, Modelos, Projetos, Contas (Codex) e Configurações
   views/panel-island.ts   painel no estilo ilha: pílula, anéis e as opções dela
   views/panel-session.ts  cartão da sessão de 5h da Visão geral
-  views/monitor*.ts janela de terminais: grade, canvas e terminal ampliado
+  views/monitor*.ts janela de agentes: grade, canvas e terminal ampliado
   lib/provider.ts  escolhe o snapshot do Claude ou do Codex conforme a IA selecionada
   lib/normalize.ts interpreta o payload de uso de forma tolerante (campos novos aparecem sozinhos)
 ```

@@ -26,7 +26,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let autostart_on = app.autolaunch().is_enabled().unwrap_or(false);
 
     let open = MenuItem::with_id(app, "open", "Abrir painel de uso", true, None::<&str>)?;
-    let terminals = MenuItem::with_id(app, "monitor", "Ver terminais das IAs", true, None::<&str>)?;
+    let terminals = MenuItem::with_id(app, "monitor", "Ver agentes", true, None::<&str>)?;
     let refresh = MenuItem::with_id(app, "refresh", "Atualizar agora", true, None::<&str>)?;
     let widget = CheckMenuItem::with_id(app, "widget", "Mostrar widget flutuante", true, widget_visible, None::<&str>)?;
     let reset = MenuItem::with_id(app, "reset_pos", "Recolocar widget no canto", true, None::<&str>)?;

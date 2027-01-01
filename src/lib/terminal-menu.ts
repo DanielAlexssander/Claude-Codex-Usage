@@ -1,4 +1,4 @@
-// O que o botão direito oferece em cada terminal da janela "Terminais".
+// O que o botão direito oferece em cada terminal da janela "Agentes".
 import type { TerminalSession } from "./types";
 
 export type MenuAction = "open" | "seen" | "go" | "adopt" | "new" | "folder" | "copy" | "end";

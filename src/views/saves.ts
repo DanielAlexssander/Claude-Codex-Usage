@@ -1,4 +1,4 @@
-// Terminais salvos na janela "Terminais": os botões da barra, a caixa "Salvar" e a lista "Salvos".
+// Terminais salvos na janela "Agentes": os botões da barra, a caixa "Salvar" e a lista "Salvos".
 import type { TerminalSession } from "../lib/types";
 import { createSaveBox, SAVE_BOX_TEMPLATE, type Notice } from "./save-box";
 import { createSavedList } from "./saved-list";

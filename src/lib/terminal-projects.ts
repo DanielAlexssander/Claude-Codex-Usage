@@ -15,19 +15,21 @@ export function groupByProject(sessions: TerminalSession[]): Map<string, Termina
   return groups;
 }
 
+/** sem diferenciar maiúsculas nem acentos, e com "app2" antes de "app10" */
+const byName = new Intl.Collator("pt-BR", { sensitivity: "base", numeric: true });
+
 /**
- * Claude primeiro, depois Codex, com os terminais do mesmo projeto lado a lado. Os projetos abertos
- * nos dois ficam na divisa: por último no Claude e, espelhados, no começo do Codex.
+ * Ordem alfabética pelo nome do projeto, o mesmo que aparece no cartão. No mesmo projeto, o Claude
+ * vem antes do Codex e, entre iguais, vale a ordem em que foram abertos.
  */
 export function sortTerminals(sessions: TerminalSession[]): TerminalSession[] {
-  const groups = [...groupByProject(sessions).values()];
-  const of = (group: TerminalSession[], provider: TerminalSession["provider"]) => group.filter((s) => s.provider === provider);
-  const shared = groups.filter((g) => of(g, "claude").length && of(g, "codex").length);
-  const single = groups.filter((g) => !shared.includes(g));
-  return [
-    ...[...single, ...shared].flatMap((g) => of(g, "claude")),
-    ...[...[...shared].reverse(), ...single].flatMap((g) => of(g, "codex")),
-  ];
+  return [...sessions].sort(
+    (a, b) =>
+      byName.compare(a.project, b.project) ||
+      // pastas de mesmo nome em lugares diferentes não se misturam
+      byName.compare(projectKey(a), projectKey(b)) ||
+      Number(a.provider === "codex") - Number(b.provider === "codex"),
+  );
 }
 
 /** Cor de cada projeto que tem mais de um terminal. */

@@ -48,7 +48,7 @@ export function mountPanel(root: HTMLElement) {
       </div>
       <div class="hd-actions">
         <button class="ib svc-btn" id="btn-svc" hidden aria-expanded="false" aria-controls="svc" title="Instabilidade no serviço: mostrar aviso">${I.status}</button>
-        <button class="ib" id="btn-terminals" title="Ver terminais das IAs" aria-label="Ver terminais das IAs">${I.terminal}</button>
+        <button class="ib" id="btn-terminals" title="Ver agentes" aria-label="Ver agentes">${I.terminal}</button>
         <button class="ib" id="btn-provider" title="Alternar Claude / Codex (PgUp)" aria-label="Alternar Claude e Codex">⇄</button>
         <button class="ib" id="btn-refresh" title="Atualizar agora (Ctrl+R)">${I.refresh}</button>
         <button class="ib" id="btn-pin" title="Fixar painel (não esconder ao perder o foco)">${I.pin}</button>
@@ -176,14 +176,14 @@ export function mountPanel(root: HTMLElement) {
     if (openingTerminals) return;
     openingTerminals = true;
     const button = $("#btn-terminals");
-    button.title = "Ver terminais das IAs";
+    button.title = "Ver agentes";
     invoke("open_monitor").catch((error) => {
-      console.error("Falha ao abrir a janela de terminais:", error);
+      console.error("Falha ao abrir a janela de agentes:", error);
       // o banner é reescrito na próxima leitura; o título do botão guarda o erro
-      button.title = `Não foi possível abrir os terminais: ${String(error)}`;
+      button.title = `Não foi possível abrir os agentes: ${String(error)}`;
       const b = $("#banner");
       b.className = "banner crit";
-      b.innerHTML = `<div><b>Não foi possível abrir os terminais</b>${esc(error)}</div>`;
+      b.innerHTML = `<div><b>Não foi possível abrir os agentes</b>${esc(error)}</div>`;
       b.hidden = false;
     }).finally(() => {
       openingTerminals = false;

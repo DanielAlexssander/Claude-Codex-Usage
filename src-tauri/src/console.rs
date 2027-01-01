@@ -1,5 +1,5 @@
 //! Leitura da tela visível dos terminais abertos e envio das teclas que o usuário digita na janela
-//! "Terminais de IA".
+//! "Agentes".
 //!
 //! Para ler o console de outro processo é preciso se acoplar a ele, e quem está acoplado morre
 //! quando o console fecha. Por isso a leitura roda num processo auxiliar (este mesmo .exe com

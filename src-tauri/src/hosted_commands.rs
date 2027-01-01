@@ -12,7 +12,7 @@ use terminal_host::protocol::{Request, Size};
 const MAX_INPUT: usize = 100_000;
 
 pub(crate) fn from_monitor(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() == monitor::MONITOR { Ok(()) } else { Err("Só a janela dos terminais controla terminais.".into()) }
+    if window.label() == monitor::MONITOR { Ok(()) } else { Err("Só a janela de agentes controla terminais.".into()) }
 }
 
 /// Mostra na janela o terminal da sessão `pid`; os eventos chegam pelo canal.

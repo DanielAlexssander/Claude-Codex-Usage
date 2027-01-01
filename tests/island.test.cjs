@@ -43,14 +43,14 @@ function mount(replies = {}) {
   return { html: root.innerHTML, rows: () => root.querySelector('.isl-rows').innerHTML, press, opened: () => calls.filter(c => c === 'open_monitor').length };
 }
 
-test('a ilha aberta tem um botão para os terminais das IAs', () => {
+test('a ilha aberta tem um botão para a janela de agentes', () => {
   const island = mount();
-  assert.match(island.html, /<button data-act="terminals"[^>]*>.*Terminais<\/span>/);
+  assert.match(island.html, /<button data-act="terminals"[^>]*>.*Agentes<\/span>/);
   island.press('terminals');
   assert.equal(island.opened(), 1);
 });
 
-test('cliques repetidos abrem os terminais uma vez só, e a falha aparece na ilha', async () => {
+test('cliques repetidos abrem os agentes uma vez só, e a falha aparece na ilha', async () => {
   const pending = [];
   const island = mount({ open_monitor: () => new Promise((resolve, reject) => pending.push({ resolve, reject })) });
   island.press('terminals');
@@ -59,7 +59,7 @@ test('cliques repetidos abrem os terminais uma vez só, e a falha aparece na ilh
 
   pending[0].reject('sem <memória>');
   await tick();
-  assert.match(island.rows(), /Não foi possível abrir os terminais.*sem &lt;memória>/);
+  assert.match(island.rows(), /Não foi possível abrir os agentes.*sem &lt;memória>/);
   island.press('terminals');
   assert.equal(island.opened(), 2);
 });

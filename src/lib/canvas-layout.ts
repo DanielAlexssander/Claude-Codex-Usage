@@ -33,35 +33,16 @@ export function positionKeys(sessions: TerminalSession[]): Map<number, string> {
   );
 }
 
-/**
- * Posição automática: Claude à esquerda e Codex à direita. Os projetos abertos nos dois ficam no
- * topo, na mesma altura em cada grupo, para a ligação sair reta.
- */
+/** Posição automática: Claude à esquerda e Codex à direita, cada grupo em ordem alfabética de projeto. */
 export function autoLayout(sessions: TerminalSession[]): Map<number, Point> {
-  const groups = [...groupByProject(sortTerminals(sessions)).values()];
-  const of = (g: TerminalSession[], provider: TerminalSession["provider"]) => g.filter((s) => s.provider === provider);
-  const isShared = (g: TerminalSession[]) => of(g, "claude").length > 0 && of(g, "codex").length > 0;
-  const positions = new Map<number, Point>();
-  const place = (list: TerminalSession[], left: number, row: number, col = 0) =>
-    list.forEach((s, i) => {
-      const at = col + i;
-      positions.set(s.pid, { x: left + (at % COLS) * (CARD_W + GAP), y: (row + Math.floor(at / COLS)) * (CARD_H + GAP) });
-    });
+  const sorted = sortTerminals(sessions);
+  const place = (provider: TerminalSession["provider"], left: number) =>
+    sorted
+      .filter((s) => s.provider === provider)
+      .map((s, i): [number, Point] => [s.pid, { x: left + (i % COLS) * (CARD_W + GAP), y: Math.floor(i / COLS) * (CARD_H + GAP) }]);
   const hasClaude = sessions.some((s) => s.provider === "claude");
   const codexLeft = hasClaude ? COLS * CARD_W + (COLS - 1) * GAP + 2 * GROUP_PAD + GROUP_GAP : 0;
-
-  let row = 0;
-  for (const group of groups.filter(isShared)) {
-    const [claude, codex] = [of(group, "claude"), of(group, "codex")];
-    // sozinho na linha, o do Claude encosta no lado do Codex
-    place(claude, 0, row, claude.length === 1 ? COLS - 1 : 0);
-    place(codex, codexLeft, row);
-    row += Math.max(Math.ceil(claude.length / COLS), Math.ceil(codex.length / COLS));
-  }
-  const rest = groups.filter((g) => !isShared(g));
-  place(rest.flatMap((g) => of(g, "claude")), 0, row);
-  place(rest.flatMap((g) => of(g, "codex")), codexLeft, row);
-  return positions;
+  return new Map([...place("claude", 0), ...place("codex", codexLeft)]);
 }
 
 export function groupFrames(sessions: TerminalSession[], positions: Map<number, Point>): Frame[] {

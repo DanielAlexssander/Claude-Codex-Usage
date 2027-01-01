@@ -1,4 +1,4 @@
-// Janela "Terminais": todos os Claude Code e Codex abertos, em grade ou num canvas, e o controle de cada um.
+// Janela "Agentes": todos os Claude Code e Codex abertos, em grade ou num canvas, e o controle de cada um.
 import { invoke, isTauri, listen } from "../lib/ipc";
 import { duration } from "../lib/format";
 import { startPolling } from "../lib/polling";
@@ -50,7 +50,7 @@ const ICON_EXIT = corners("M6 2.5V6H2.5M13.5 6H10V2.5M10 13.5V10h3.5M2.5 10H6v3.
 const TEMPLATE = `
   <div class="mon">
     <header class="mon-bar">
-      <h1>Terminais</h1>
+      <h1>Agentes</h1>
       <div class="mon-filters" role="group" aria-label="Filtrar por estado">
         ${FILTERS.map((f) => `<button class="mon-pill" data-filter="${f.id}" aria-pressed="${f.id === "all"}"><i></i>${f.label}<b>0</b></button>`).join("")}
       </div>

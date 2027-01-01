@@ -307,7 +307,7 @@ async fn type_in_terminal(
     keys: Vec<console_input::KeyInput>,
 ) -> Result<(), String> {
     if window.label() != monitor::MONITOR {
-        return Err("Só a janela dos terminais controla terminais.".into());
+        return Err("Só a janela de agentes controla terminais.".into());
     }
     blocking(move || app.state::<sessions::Terminals>().type_keys(pid, keys)).await?
 }

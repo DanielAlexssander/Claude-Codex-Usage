@@ -1,4 +1,4 @@
-//! Abrir um terminal pelo app não tira o usuário da janela "Terminais": a janela que nasce é minimizada, e
+//! Abrir um terminal pelo app não tira o usuário da janela "Agentes": a janela que nasce é minimizada, e
 //! o foco volta para a que estava na frente.
 
 use crate::monitor;
@@ -76,7 +76,7 @@ fn insists(handled: &mut Vec<Handled>, window: isize, now: Instant) -> bool {
     true
 }
 
-/// Abre a janela "Terminais" (ou a traz para a frente), roda `open`, que abre um ou mais terminais, e
+/// Abre a janela "Agentes" (ou a traz para a frente), roda `open`, que abre um ou mais terminais, e
 /// minimiza os que aparecem. `opened`: quantos `open` abriu. Bloqueia só durante `open`.
 pub fn stay_on_monitor<T>(app: &AppHandle, open: impl FnOnce() -> T, opened: impl FnOnce(&T) -> usize) -> T {
     // fora do Windows essa janela não lê os terminais: o foco fica com o que abriu
@@ -97,7 +97,7 @@ pub fn stay_on_monitor<T>(app: &AppHandle, open: impl FnOnce() -> T, opened: imp
     result
 }
 
-/// `bring_back` devolve o foco à janela "Terminais"; `false` se ela não está mais aberta.
+/// `bring_back` devolve o foco à janela "Agentes"; `false` se ela não está mais aberta.
 fn watch(mut keeper: Keeper, finished: &mpsc::Receiver<usize>, bring_back: impl Fn() -> bool) {
     let mut expected = None;
     let mut opened = Instant::now();

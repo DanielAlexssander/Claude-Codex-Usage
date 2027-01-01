@@ -1,4 +1,4 @@
-// Menu do botão direito sobre um cartão da janela "Terminais".
+// Menu do botão direito sobre um cartão da janela "Agentes".
 import { esc } from "../lib/format";
 import type { MenuAction, MenuItem, OpenTarget } from "../lib/terminal-menu";
 
