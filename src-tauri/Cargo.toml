@@ -1,7 +1,7 @@
 [package]
 name = "claude-usage"
 # a versão do app: a mesma da tag da release (o workflow confere) e a do package.json
-version = "1.11.0"
+version = "1.12.0"
 description = "Widget de uso do Claude Code para qualquer assinatura (Pro, Max, Team, Enterprise)"
 authors = ["Claude + Codex Usage"]
 edition = "2021"
@@ -9,13 +9,16 @@ rust-version = "1.82"
 
 [lib]
 name = "claude_usage_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+# só "rlib": staticlib e cdylib servem a apps móveis e eram geradas (e ligadas) a cada build
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+# comprime os executáveis embutidos (ver `brotli` abaixo)
+brotli = { version = "9", default-features = false, features = ["std"] }
 
 [dependencies]
-tauri = { version = "2", features = ["tray-icon", "macos-private-api", "image-png"] }
+tauri = { version = "2", default-features = false, features = ["wry", "compression", "common-controls-v6", "x11", "dbus", "tray-icon", "macos-private-api"] }
 tauri-plugin-autostart = "2"
 tauri-plugin-notification = "2"
 tauri-plugin-single-instance = "2"
@@ -36,13 +39,35 @@ terminal-host = { path = "terminal-host", default-features = false }
 # atualização do app: comparar versões e conferir o arquivo baixado
 semver = "1"
 sha2 = "0.10"
+# os executáveis embutidos vão comprimidos; é o mesmo brotli que o tauri já leva para a interface
+brotli = { version = "9", default-features = false, features = ["std"] }
 sysinfo = { version = "0.36.1", default-features = false, features = ["system"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_SystemInformation", "Win32_System_Registry", "Win32_System_Console", "Win32_System_Threading", "Win32_Storage_FileSystem", "Win32_Security", "Win32_Security_Cryptography", "Win32_Storage_Packaging_Appx", "Wdk_System_SystemServices"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_SystemInformation", "Win32_System_Registry", "Win32_System_Console", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_Storage_FileSystem", "Win32_Security", "Win32_Security_Cryptography", "Win32_Storage_Packaging_Appx", "Wdk_System_SystemServices"] }
+# a página oculta pede menos memória ao WebView2 (as versões que o wry usa)
+webview2-com = "0.39"
+windows-core = "0.62"
 
 [profile.release]
 codegen-units = 1
 lto = true
 opt-level = "s"
 strip = true
+
+# só para testar neste PC (build-windows.ps1 -Rapido): compila bem mais rápido que o release, que
+# continua o publicado e o de menor tamanho
+[profile.rapido]
+inherits = "release"
+# "off" e não false: false ainda faz o LTO entre as unidades do app, que leva quase todo o tempo
+lto = "off"
+codegen-units = 16
+incremental = true
+
+# testes e `tauri dev`: nos erros ficam o arquivo e a linha (das dependências, nem isso). Compila
+# mais rápido e o target fica bem menor
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

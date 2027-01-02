@@ -5,7 +5,8 @@
    folga 10 · fechada 128×36 (topo/base) ou 36×112 (laterais) ·
    aberta 300×184.
 ------------------------------------------------------------------- */
-body.style-island { display: block; }
+/* o place-items vinha do widget.css, que esta página deixou de carregar */
+body.style-island { display: block; place-items: center; }
 
 .isl {
   --pad: 10px;

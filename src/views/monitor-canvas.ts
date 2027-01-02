@@ -15,6 +15,7 @@ import {
   type View,
 } from "../lib/canvas-layout";
 import { esc } from "../lib/format";
+import { createLinkFlow } from "../lib/link-flow";
 import { CARD_CHROME_HEIGHT, CARD_CHROME_WIDTH, LINE_HEIGHT } from "../lib/terminals";
 import type { TerminalSession } from "../lib/types";
 import type { Card } from "./monitor-card";
@@ -85,6 +86,7 @@ export interface Canvas {
 export function createCanvas({ host, charRatio, card, onOpen }: Options): Canvas {
   const $ = <T extends Element = HTMLElement>(sel: string) => host.querySelector<T>(sel)!;
   const world = $(".cv-world");
+  const flow = createLinkFlow(host);
   let saved = readSaved();
   let view: View = { x: 0, y: 0, scale: 1 };
   /** o usuário moveu a área: ela deixa de se reenquadrar sozinha */
@@ -151,6 +153,7 @@ export function createCanvas({ host, charRatio, card, onOpen }: Options): Canvas
       $<SVGElement>(".cv-links"),
       links.map((l) => `<path class="cv-link${l.live ? " live" : ""}" style="--link:${l.color}" d="${l.path.d}"/>`).join(""),
     );
+    flow();
     setHtml(
       $(".cv-labels"),
       links

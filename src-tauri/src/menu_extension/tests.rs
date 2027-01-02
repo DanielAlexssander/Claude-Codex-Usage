@@ -529,3 +529,15 @@ fn a_new_version_replaces_only_the_binaries_even_when_in_use() {
     refresh_at(&dir.0, true, EXE, Some(FILES)).unwrap();
     assert_eq!(read(DLL_FILE), b"dll-nova");
 }
+
+#[cfg(menu_extension_embedded)]
+#[test]
+fn the_embedded_binaries_unpack_to_the_built_files() {
+    let packed = PAYLOAD.unwrap();
+    let mut store = Default::default();
+    let files = unpack(packed, &mut store).unwrap();
+    assert_eq!(files.dll, include_bytes!("../../shell-ext/dist/claude_codex_menu.dll"));
+    assert_eq!(files.host, include_bytes!("../../shell-ext/dist/menu-host.exe"));
+    assert_eq!((files.msix, files.cer), (packed.msix, packed.cer), "os pequenos vão como são");
+    assert!(packed.dll.len() < files.dll.len() / 2 && packed.host.len() < files.host.len() / 2, "vão comprimidos");
+}

@@ -5,11 +5,24 @@
   background: none;
   overflow: visible;
 }
+/* o mascote é uma tira de quadros; a caixa de dentro mostra um, e o mascot-player anda com a tira */
 .mascot {
-  display: block;
+  display: grid;
+  place-items: center;
   width: 48px;
   height: 44px;
   user-select: none;
+}
+.mascot > span {
+  display: block;
+  height: 100%;
+  overflow: hidden;
+}
+.mascot img {
+  display: block;
+  width: auto;
+  max-width: none;
+  height: 100%;
 }
 .tc-screen.is-live {
   padding: 6px 2px 4px 8px;

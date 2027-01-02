@@ -18,11 +18,18 @@ use std::sync::Mutex;
 use std::time::Instant;
 use terminal_host::locate::opens_interface;
 use terminal_host::protocol::{Status, Viewer, HOST_EXE, HOST_FLAG};
-use sysinfo::{Pid, Process, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+use sysinfo::System;
 
 mod background;
 pub(crate) mod last_reads;
+#[cfg(all(test, windows))]
+mod measure;
+mod processes;
 mod transcript;
+
+use processes::system_processes;
+#[cfg(test)]
+use processes::variable;
 
 /// Um Codex aberto há menos que isto pode estar só carregando os servidores MCP.
 const CODEX_STARTUP_MS: i64 = 60_000;
@@ -462,63 +469,6 @@ fn apply_screen(session: TerminalSession, snapshot: Option<ConsoleSnapshot>, was
     let overridden = provider == Provider::Claude && state != session.state;
     let state_since = session.state_since.filter(|_| !overridden);
     TerminalSession { title, state, state_since, activity, screen, ..session }
-}
-
-// ---------------- processos do sistema ----------------
-
-fn process_name(proc: &Process) -> String {
-    proc.name().to_string_lossy().to_lowercase()
-}
-
-/// Do ambiente do processo só saem as variáveis pedidas aqui; o resto é descartado.
-fn variable(environ: &[OsString], name: &str) -> Option<String> {
-    environ.iter().find_map(|var| {
-        let var = var.to_string_lossy();
-        let (key, value) = var.split_once('=')?;
-        key.eq_ignore_ascii_case(name).then(|| value.to_string())
-    })
-}
-
-fn proc_info(proc: &Process) -> ProcInfo {
-    ProcInfo {
-        parent: proc.parent().map(Pid::as_u32),
-        name: process_name(proc),
-        args: proc.cmd().iter().skip(1).map(|a| a.to_string_lossy().into_owned()).collect(),
-        cwd: proc.cwd().map(Path::to_path_buf),
-        codex_home: variable(proc.environ(), "CODEX_HOME").map(PathBuf::from),
-        code_mode: variable(proc.environ(), CODE_MODE_VAR).is_some_and(|v| v == "1"),
-        intercepted: proc.exe().and_then(Path::parent).is_some_and(|dir| crate::intercept::dir().is_some_and(|own| dir == own)),
-        // sem acesso ao processo (de administrador) a pasta também não é lida: aí não se conclui nada
-        never_ran: proc.cwd().is_some() && proc.accumulated_cpu_time() == 0,
-        started_secs: proc.start_time(),
-    }
-}
-
-/// Todos os processos com o básico; linha de comando, pasta e ambiente só
-/// dos `claude` e `codex` e dos hosts.
-/// O `System` é reaproveitado entre as leituras; os processos que morreram saem dele.
-fn system_processes(system: &mut System) -> HashMap<u32, ProcInfo> {
-    let basics = ProcessRefreshKind::nothing().without_tasks();
-    system.refresh_processes_specifics(ProcessesToUpdate::All, true, basics);
-    let detailed: Vec<Pid> = system
-        .processes()
-        .iter()
-        .filter(|(_, p)| {
-            let name = process_name(p);
-            is_codex_name(&name) || is_claude_name(&name) || name == HOST_EXE
-        })
-        .map(|(&pid, _)| pid)
-        .collect();
-    if !detailed.is_empty() {
-        let details = basics
-            .with_cpu()
-            .with_cmd(UpdateKind::Always)
-            .with_cwd(UpdateKind::Always)
-            .with_exe(UpdateKind::OnlyIfNotSet)
-            .with_environ(UpdateKind::Always);
-        system.refresh_processes_specifics(ProcessesToUpdate::Some(&detailed), false, details);
-    }
-    system.processes().iter().map(|(pid, p)| (pid.as_u32(), proc_info(p))).collect()
 }
 
 // ---------------- leitura completa ----------------

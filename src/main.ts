@@ -1,13 +1,5 @@
+// Só os tokens valem para todas as páginas; o CSS de cada uma vem com ela (ver src/pages).
 import "./styles/tokens.css";
-import "./styles/widget.css";
-import "./styles/panel.css";
-import "./styles/panel-island.css";
-import "./styles/island.css";
-import "./styles/monitor.css";
-import "./styles/monitor-canvas.css";
-import "./styles/accounts.css";
-import "./styles/monitor-live.css";
-import "./styles/monitor-saves.css";
 import { invoke, listen, isTauri } from "./lib/ipc";
 import { applyPrefs } from "./lib/prefs";
 import type { Settings } from "./lib/types";
@@ -28,19 +20,19 @@ if (view === "widget") {
   invoke<Settings>("get_settings").then((st) => {
     const style = st.widgetStyle ?? "circle";
     document.body.classList.add(`style-${style}`);
-    if (style === "island") import("./views/island").then((m) => m.mountIsland(root, st));
-    else import("./views/widget").then((m) => m.mountWidget(root));
+    if (style === "island") import("./pages/island").then((m) => m.mountIsland(root, st));
+    else import("./pages/widget").then((m) => m.mountWidget(root));
     // trocar o estilo recarrega a janela (o Rust já ajustou tamanho e posição)
     listen<Settings>("settings", (next) => {
       if ((next.widgetStyle ?? "circle") !== style) location.reload();
     });
   });
 } else if (view === "monitor") {
-  import("./views/monitor").then((m) => m.mountMonitor(root));
+  import("./pages/monitor").then((m) => m.mountMonitor(root));
 } else if (view === "recover") {
-  import("./views/recover").then((m) => m.mountRecover(root));
+  import("./pages/recover").then((m) => m.mountRecover(root));
 } else {
-  import("./views/panel").then((m) => m.mountPanel(root));
+  import("./pages/panel").then((m) => m.mountPanel(root));
 }
 
 // O app nativo registra o atalho global; no navegador a prévia usa o mesmo atalho local.

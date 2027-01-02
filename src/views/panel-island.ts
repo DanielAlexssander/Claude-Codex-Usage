@@ -2,6 +2,7 @@
 import { providerMark } from "../lib/brand";
 import { duration, esc, level, levelIcon, levelLabel, pct, when, type Level } from "../lib/format";
 import { elapsedFraction, limitWindows, weeklyPace } from "../lib/normalize";
+import { setHtml } from "../lib/redraw";
 import type { LimitWindow, Settings, Snapshot } from "../lib/types";
 
 type Metric = Settings["panelMetric"];
@@ -134,8 +135,8 @@ export function mountPanelIsland(host: HTMLElement, scroller: HTMLElement, refre
 
   return {
     update(s, st) {
-      pill.innerHTML = islandPill(s, st);
-      main.innerHTML = islandBody(s, st.panelMetric);
+      setHtml(pill, islandPill(s, st));
+      setHtml(main, islandBody(s, st.panelMetric));
       if (st.panelIslandOpen !== state.mode) set({ mode: st.panelIslandOpen, peek: false, collapsed: false });
     },
     setTab: (overview) => set({ overview, atTop: true, peek: false, collapsed: false }),

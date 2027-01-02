@@ -11,3 +11,8 @@ animações do Claude em `../mascot` (coleção "extended" de <https://github.co
 - Fundo transparente, repetição contínua e quadro parado com `prefers-reduced-motion`.
 
 O personagem pertence à OpenAI. Antes de distribuir o app com estes arquivos, confirme se pode usá-los.
+
+Os cartões não tocam estes arquivos direto: as dezenas de animações de cada um ocupariam a página o tempo todo.
+Eles usam as tiras de `tiras/` (um quadro ao lado do outro) e os tempos de `src/lib/mascot-frames.ts`, os dois
+gerados a partir daqui (mudou um SVG? rode `node scripts/mascot-strips.cjs`). Só a janela de recuperação, com o
+mascote grande, mostra o SVG original.

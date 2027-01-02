@@ -8,18 +8,19 @@
 //! * Mantém em memória apenas os últimos `RETENTION_DAYS` dias, em registros
 //!   compactos (~64 bytes cada).
 
+pub(crate) mod chunks;
+mod clock;
+
 use chrono::{DateTime, Datelike, Duration as CDuration, Local, NaiveDate, TimeZone, Timelike, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
-use std::io::{Read, Seek, SeekFrom};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime};
 
 const RETENTION_DAYS: i64 = 35;
-/// Lê no máximo isto por arquivo e por varredura (evita picos de memória).
-const MAX_CHUNK: u64 = 64 * 1024 * 1024;
 
 #[derive(Default)]
 struct Interner {
@@ -232,8 +233,8 @@ pub fn price(model: &str) -> Option<Price> {
     }
 }
 
-fn cost_of(r: &Rec, model: &str) -> f64 {
-    let Some(p) = price(model) else { return 0.0 };
+fn cost_of(r: &Rec, price: Option<Price>) -> f64 {
+    let Some(p) = price else { return 0.0 };
     (r.input as f64 * p.input
         + r.output as f64 * p.output
         + r.cache_write as f64 * p.cache_write
@@ -492,41 +493,44 @@ impl Scanner {
                     continue;
                 }
                 let Ok(meta) = entry.metadata() else { continue };
-                let len = meta.len();
                 seen.insert(path.to_path_buf());
-
-                let state = self.files.entry(path.to_path_buf()).or_insert_with(|| FileState { offset: 0, project: None });
-                // Arquivo antigo que nunca lemos: ignora o histórico.
-                if state.offset == 0 && meta.modified().map(|m| m < cutoff).unwrap_or(false) {
-                    state.offset = len;
-                    continue;
-                }
-                if len < state.offset {
-                    state.offset = 0; // truncado / reescrito
-                }
-                if len == state.offset {
-                    continue;
-                }
-                let start = state.offset;
-                let project_hint = state.project;
-                match read_chunk(path, start, len) {
-                    Ok(buf) => {
-                        let consumed = self.ingest(path, &buf, project_hint);
-                        if let Some(st) = self.files.get_mut(path) {
-                            st.offset = start + consumed.0 as u64;
-                            if st.project.is_none() {
-                                st.project = consumed.1;
-                            }
-                        }
-                    }
-                    Err(e) => log::warn!("falha lendo {}: {e}", path.display()),
-                }
+                self.read_file(path, &meta, cutoff);
             }
         }
 
         self.files.retain(|p, _| seen.contains(p));
         let min_ts = Utc::now().timestamp() - RETENTION_DAYS * 86_400;
         self.records.retain(|_, r| r.ts >= min_ts);
+    }
+
+    /// Incorpora o que foi anexado a um arquivo desde a última vez.
+    fn read_file(&mut self, path: &Path, meta: &std::fs::Metadata, cutoff: SystemTime) {
+        let len = meta.len();
+        let state = self.files.entry(path.to_path_buf()).or_insert_with(|| FileState { offset: 0, project: None });
+        // Arquivo antigo que nunca lemos: ignora o histórico.
+        if state.offset == 0 && meta.modified().map(|m| m < cutoff).unwrap_or(false) {
+            state.offset = len;
+            return;
+        }
+        if len < state.offset {
+            state.offset = 0; // truncado / reescrito
+        }
+        if len == state.offset {
+            return;
+        }
+        let start = state.offset;
+        let mut project = state.project;
+        let limit = (len - start).min(chunks::MAX_PER_SCAN);
+        let (read, result) = chunks::read_lines(path, start, limit, |block| project = self.ingest(path, block, project).1);
+        if let Err(e) = result {
+            log::warn!("falha lendo {}: {e}", path.display());
+        }
+        if let Some(st) = self.files.get_mut(path) {
+            st.offset = start + read;
+            if st.project.is_none() {
+                st.project = project;
+            }
+        }
     }
 
     /// Processa linhas completas; retorna (bytes consumidos, projeto detectado).
@@ -538,78 +542,79 @@ impl Scanner {
         let mut project = project_hint;
         let min_ts = Utc::now().timestamp() - RETENTION_DAYS * 86_400;
 
-        for raw in buf[..consumed].split(|&b| b == b'\n') {
-            if raw.len() < 20 {
-                continue;
+        chunks::text_lines(&buf[..consumed], |text| {
+            if text.len() < 20 {
+                return;
             }
-            let Ok(text) = std::str::from_utf8(raw) else { continue };
-            if project.is_none() && text.contains("\"cwd\"") {
-                if let Ok(l) = serde_json::from_str::<Line>(text) {
-                    if let Some(cwd) = l.cwd.as_deref().filter(|c| !c.trim().is_empty()) {
-                        project = Some(self.projects.id(cwd));
-                    }
-                }
+            project = project.or_else(|| self.project_of(text));
+            if text.contains("\"usage\"") && text.contains("\"assistant\"") {
+                self.ingest_usage(path, text, &mut project, min_ts);
             }
-            if !text.contains("\"usage\"") || !text.contains("\"assistant\"") {
-                continue;
-            }
-            let Ok(line) = serde_json::from_str::<Line>(text) else { continue };
-            if line.kind.as_deref() != Some("assistant") {
-                continue;
-            }
-            let Some(msg) = line.message else { continue };
-            let Some(u) = msg.usage else { continue };
-            let model = msg.model.unwrap_or_else(|| "desconhecido".into());
-            if model == "<synthetic>" {
-                continue;
-            }
-            let Some(ts) = line
-                .timestamp
-                .as_deref()
-                .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
-                .map(|d| d.timestamp())
-            else {
-                continue;
-            };
-            if ts < min_ts {
-                continue;
-            }
-            let rec_input = u.input_tokens.unwrap_or(0);
-            let rec_output = u.output_tokens.unwrap_or(0);
-            let rec_cr = u.cache_read_input_tokens.unwrap_or(0);
-            let rec_cw = u.cache_creation_input_tokens.unwrap_or(0);
-            if rec_input + rec_output + rec_cr + rec_cw == 0 {
-                continue;
-            }
-            if project.is_none() {
-                if let Some(cwd) = line.cwd.as_deref().filter(|c| !c.trim().is_empty()) {
-                    project = Some(self.projects.id(cwd));
-                }
-            }
-            let proj = project.unwrap_or_else(|| {
-                let key = format!("{NO_PATH}{}", project_from_path(path));
-                self.projects.id(&key)
-            });
-            let session = line.session_id.as_deref().unwrap_or("?");
-            let key = match (msg.id.as_deref(), line.request_id.as_deref()) {
-                (Some(id), Some(rq)) => hash_key(&[id, rq]),
-                (Some(id), None) => hash_key(&[session, id]),
-                _ => hash_key(&[text]),
-            };
-            let rec = Rec {
-                ts,
-                model: self.models.id(&model),
-                project: proj,
-                session: self.sessions.id(session),
-                input: rec_input,
-                output: rec_output,
-                cache_read: rec_cr,
-                cache_write: rec_cw,
-            };
-            // a última linha (cumulativa) de uma mesma mensagem vence
-            self.records.insert(key, rec);
-        }
+        });
         (consumed, project)
+    }
+
+    /// Projeto (`cwd`) registrado numa linha.
+    fn project_of(&mut self, text: &str) -> Option<u32> {
+        if !text.contains("\"cwd\"") {
+            return None;
+        }
+        let line = serde_json::from_str::<Line>(text).ok()?;
+        self.intern_cwd(line.cwd.as_deref())
+    }
+
+    fn intern_cwd(&mut self, cwd: Option<&str>) -> Option<u32> {
+        cwd.filter(|c| !c.trim().is_empty()).map(|c| self.projects.id(c))
+    }
+
+    /// Registra o `usage` de uma linha de resposta, se ela tiver um.
+    fn ingest_usage(&mut self, path: &Path, text: &str, project: &mut Option<u32>, min_ts: i64) {
+        let Ok(line) = serde_json::from_str::<Line>(text) else { return };
+        if line.kind.as_deref() != Some("assistant") {
+            return;
+        }
+        let Some(msg) = line.message else { return };
+        let Some(u) = msg.usage else { return };
+        let model = msg.model.unwrap_or_else(|| "desconhecido".into());
+        if model == "<synthetic>" {
+            return;
+        }
+        let Some(ts) = line.timestamp.as_deref().and_then(|t| DateTime::parse_from_rfc3339(t).ok()).map(|d| d.timestamp()) else {
+            return;
+        };
+        if ts < min_ts {
+            return;
+        }
+        let rec_input = u.input_tokens.unwrap_or(0);
+        let rec_output = u.output_tokens.unwrap_or(0);
+        let rec_cr = u.cache_read_input_tokens.unwrap_or(0);
+        let rec_cw = u.cache_creation_input_tokens.unwrap_or(0);
+        if rec_input + rec_output + rec_cr + rec_cw == 0 {
+            return;
+        }
+        *project = project.or_else(|| self.intern_cwd(line.cwd.as_deref()));
+        let proj = project.unwrap_or_else(|| {
+            let key = format!("{NO_PATH}{}", project_from_path(path));
+            self.projects.id(&key)
+        });
+        let session = line.session_id.as_deref().unwrap_or("?");
+        let key = match (msg.id.as_deref(), line.request_id.as_deref()) {
+            (Some(id), Some(rq)) => hash_key(&[id, rq]),
+            (Some(id), None) => hash_key(&[session, id]),
+            _ => hash_key(&[text]),
+        };
+        let rec = Rec {
+            ts,
+            model: self.models.id(&model),
+            project: proj,
+            session: self.sessions.id(session),
+            input: rec_input,
+            output: rec_output,
+            cache_read: rec_cr,
+            cache_write: rec_cw,
+        };
+        // a última linha (cumulativa) de uma mesma mensagem vence
+        self.records.insert(key, rec);
     }
 
     /// Agrega os registros. `block_start`: início da janela de 5h atual (epoch s).
@@ -649,6 +654,9 @@ impl Scanner {
         let mut projects: HashMap<u32, (ProjectRow, HashSet<u32>)> = HashMap::new();
         let mut last_hour_tokens = 0u64;
         let mut last_hour_cost = 0f64;
+        // preço uma vez por modelo (e não por registro)
+        let prices: Vec<Option<Price>> = self.models.names.iter().map(|m| price(m)).collect();
+        let mut clock = clock::LocalClock::default();
 
         fn add(t: &mut Totals, r: &Rec, c: f64) {
             t.input += r.input;
@@ -662,7 +670,8 @@ impl Scanner {
 
         for r in self.records.values() {
             let model_name = self.models.name(r.model);
-            let c = cost_of(r, model_name);
+            let model_price = prices[r.model as usize];
+            let c = cost_of(r, model_price);
             out.last_activity = Some(out.last_activity.map_or(r.ts, |l: i64| l.max(r.ts)));
 
             if r.ts >= month_start {
@@ -682,7 +691,7 @@ impl Scanner {
                     total: 0,
                     cost: 0.0,
                     messages: 0,
-                    priced: price(model_name).is_some(),
+                    priced: model_price.is_some(),
                 });
                 m.input += r.input;
                 m.output += r.output;
@@ -720,23 +729,19 @@ impl Scanner {
             if r.ts >= now_ts - 15 * 60 {
                 active.insert(r.session);
             }
-            if r.ts >= first_day_start {
-                if let Some(dt) = Local.timestamp_opt(r.ts, 0).single() {
-                    let d = dt.date_naive();
-                    let idx = (d - days[0]).num_days();
-                    if (0..14).contains(&idx) {
+            // a hora local só é precisa para o mapa de calor (28 dias) e o gráfico (14 dias)
+            if r.ts >= heat_start {
+                if let Some(dt) = clock.at(r.ts) {
+                    let wd = dt.weekday().num_days_from_monday() as usize;
+                    heat[wd][dt.hour() as usize] += 1;
+                    let idx = (dt.date() - days[0]).num_days();
+                    if r.ts >= first_day_start && (0..14).contains(&idx) {
                         let dp = &mut daily[idx as usize];
                         dp.total += r.total();
                         dp.output += r.output;
                         dp.cost += c;
                         dp.messages += 1;
                     }
-                }
-            }
-            if r.ts >= heat_start {
-                if let Some(dt) = Local.timestamp_opt(r.ts, 0).single() {
-                    let wd = dt.weekday().num_days_from_monday() as usize;
-                    heat[wd][dt.hour() as usize] += 1;
                 }
             }
         }
@@ -752,7 +757,8 @@ impl Scanner {
         out.heatmap = heat;
 
         let mut mv: Vec<ModelRow> = models.into_values().collect();
-        mv.sort_by(|a, b| b.cost.partial_cmp(&a.cost).unwrap_or(std::cmp::Ordering::Equal));
+        // o nome desempata: a ordem do `HashMap` muda a cada vez
+        mv.sort_by(|a, b| b.cost.total_cmp(&a.cost).then_with(|| a.model.cmp(&b.model)));
         out.models = mv;
 
         let mut pv: Vec<ProjectRow> = projects
@@ -762,7 +768,7 @@ impl Scanner {
                 p
             })
             .collect();
-        pv.sort_by_key(|p| std::cmp::Reverse(p.total));
+        pv.sort_by(|a, b| b.total.cmp(&a.total).then_with(|| (&a.name, &a.path).cmp(&(&b.name, &b.path))));
         pv.truncate(10);
         out.projects = pv;
 
@@ -775,14 +781,12 @@ impl Scanner {
     }
 }
 
-fn read_chunk(path: &Path, start: u64, len: u64) -> std::io::Result<Vec<u8>> {
-    let mut f = std::fs::File::open(path)?;
-    f.seek(SeekFrom::Start(start))?;
-    let to_read = (len - start).min(MAX_CHUNK);
-    let mut buf = Vec::with_capacity(to_read as usize);
-    f.take(to_read).read_to_end(&mut buf)?;
-    Ok(buf)
-}
+#[cfg(test)]
+mod measure;
+#[cfg(test)]
+mod order_tests;
+#[cfg(test)]
+mod read_tests;
 
 #[cfg(test)]
 mod tests {
@@ -863,6 +867,20 @@ mod tests {
         assert_eq!(st.projects[0].path.as_deref(), Some(r"C:\Users\dev\meu-projeto"));
         assert_eq!(st.models.len(), 2);
         assert_eq!(st.daily.len(), 14);
+        // mapa de calor: cada registro na casa da sua hora local (a soma sai junto)
+        let mut heat = vec![vec![0u32; 24]; 7];
+        for at in [&ts, &old] {
+            let local = DateTime::parse_from_rfc3339(at).unwrap().with_timezone(&Local);
+            heat[local.weekday().num_days_from_monday() as usize][local.hour() as usize] += 1;
+        }
+        assert_eq!(st.heatmap, heat);
+        // somas por dia: valem também quando os registros caem perto da meia-noite
+        assert_eq!(st.daily.iter().map(|d| d.messages).sum::<u32>(), 2);
+        assert!((st.daily.iter().map(|d| d.cost).sum::<f64>() - 0.0019375).abs() < 1e-12);
+        for (model, cost) in [("claude-sonnet-4-5", 0.0013875), ("claude-opus-4-5-20251101", 0.00055)] {
+            let row = st.models.iter().find(|m| m.model == model).unwrap();
+            assert!((row.cost - cost).abs() < 1e-12, "{model}: {}", row.cost);
+        }
 
         // anexa nova mensagem → leitura incremental
         let mut more = content.clone();
@@ -872,6 +890,10 @@ mod tests {
         std::fs::write(&file, &more).unwrap();
         s.scan();
         assert_eq!(s.records.len(), 3);
+        // o novo cai no mesmo dia do primeiro: o dia soma os dois
+        let daily = s.compute(None).daily;
+        assert_eq!(daily.iter().map(|d| d.messages).sum::<u32>(), 3);
+        assert!((daily.iter().map(|d| d.cost).sum::<f64>() - 0.0019538).abs() < 1e-12);
         std::env::remove_var("CLAUDE_CONFIG_DIR");
         let _ = std::fs::remove_dir_all(&dir);
     }

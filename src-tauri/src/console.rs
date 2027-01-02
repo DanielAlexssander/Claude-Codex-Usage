@@ -16,6 +16,10 @@ pub const SNAPSHOT_FLAG: &str = "--console-snapshot";
 /// Máximo de processos lidos de uma vez.
 pub const MAX_PIDS: usize = 64;
 
+/// Células de um pedido de leitura ao console (32 KB, dentro do limite de todas as versões do Windows).
+#[cfg(any(target_os = "windows", test))]
+const READ_CELLS: i16 = 8192;
+
 /// Cor padrão do terminal (no lugar do índice 0–15 da paleta do console).
 #[cfg(any(target_os = "windows", test))]
 const DEFAULT_COLOR: i8 = -1;
@@ -109,6 +113,14 @@ fn trim_line_end(mut runs: Vec<ScreenRun>) -> Vec<ScreenRun> {
     runs
 }
 
+/// Faixas (primeira linha, quantas) para ler a área em pedidos que caibam em `READ_CELLS`. Cada pedido
+/// é uma ida ao console: um por linha custava três vezes mais.
+#[cfg(any(target_os = "windows", test))]
+fn row_blocks(top: i16, rows: i16, cols: i16) -> impl Iterator<Item = (i16, i16)> {
+    let most = (READ_CELLS / cols.max(1)).max(1);
+    (0..rows).step_by(most as usize).map(move |done| (top + done, most.min(rows - done)))
+}
+
 /// Um pedido; linha inválida não pede nada.
 #[cfg(any(target_os = "windows", test))]
 fn parse_request(line: &str) -> Request {
@@ -140,7 +152,7 @@ pub fn run_helper() -> i32 {
 
 #[cfg(target_os = "windows")]
 mod win {
-    use super::{parse_request, runs_from_cells, Cell, ConsoleSnapshot, Request, ScreenRun, TerminalScreen};
+    use super::{parse_request, row_blocks, runs_from_cells, Cell, ConsoleSnapshot, Request, ScreenRun, TerminalScreen};
     use crate::console_input::{strokes, KeyInput, Stroke};
     use std::fs::File;
     use std::io::{self, BufRead, BufReader, Write};
@@ -337,7 +349,7 @@ mod win {
         Some(unsafe { OwnedHandle::from_raw_handle(handle) })
     }
 
-    /// Área visível do console, lida linha a linha (`ReadConsoleOutputW` limita cada chamada).
+    /// Área visível do console, lida em blocos (`ReadConsoleOutputW` limita cada chamada).
     fn visible_screen() -> Option<TerminalScreen> {
         let console = open_console("CONOUT$")?;
         let handle = console.as_raw_handle();
@@ -352,9 +364,10 @@ mod win {
         let rows = (window.Bottom - window.Top + 1).clamp(0, MAX_ROWS);
         // passando do limite, ficam as linhas de baixo (onde está o andamento)
         let top = window.Bottom - rows + 1;
-        let lines = (top..=window.Bottom)
-            .map(|y| read_row(handle, window.Left, y, cols))
-            .collect::<Option<Vec<_>>>()?;
+        let mut lines = Vec::with_capacity(rows as usize);
+        for (first, count) in row_blocks(top, rows, cols) {
+            lines.extend(read_rows(handle, window.Left, first, cols, count)?);
+        }
         let (x, y) = (info.dwCursorPosition.X - window.Left, info.dwCursorPosition.Y - top);
         let inside = (0..cols).contains(&x) && (0..rows).contains(&y);
         let cursor = (inside && cursor_visible(handle)).then_some((x as u16, y as u16));
@@ -367,28 +380,101 @@ mod win {
         unsafe { GetConsoleCursorInfo(console, &mut info) != 0 && info.bVisible != 0 }
     }
 
-    fn read_row(console: HANDLE, left: i16, y: i16, cols: i16) -> Option<Vec<ScreenRun>> {
+    fn read_rows(console: HANDLE, left: i16, y: i16, cols: i16, rows: i16) -> Option<Vec<Vec<ScreenRun>>> {
+        let width = cols as usize;
         // SAFETY: CHAR_INFO só tem inteiros; zero é um valor válido.
-        let mut buf: Vec<CHAR_INFO> = vec![unsafe { std::mem::zeroed() }; cols as usize];
-        let mut region = SMALL_RECT { Left: left, Top: y, Right: left + cols - 1, Bottom: y };
-        let size = COORD { X: cols, Y: 1 };
-        // SAFETY: o buffer tem cols × 1 células, o tamanho informado.
+        let mut buf: Vec<CHAR_INFO> = vec![unsafe { std::mem::zeroed() }; width * rows as usize];
+        let mut region = SMALL_RECT { Left: left, Top: y, Right: left + cols - 1, Bottom: y + rows - 1 };
+        let size = COORD { X: cols, Y: rows };
+        // SAFETY: o buffer tem cols × rows células, o tamanho informado.
         let ok = unsafe { ReadConsoleOutputW(console, buf.as_mut_ptr(), size, COORD { X: 0, Y: 0 }, &mut region) };
         if ok == 0 {
             return None;
         }
-        let cells: Vec<Cell> = buf
+        Some((0..rows as usize).map(|row| row_runs(&buf[row * width..][..width])).collect())
+    }
+
+    fn row_runs(row: &[CHAR_INFO]) -> Vec<ScreenRun> {
+        let cells: Vec<Cell> = row
             .iter()
             // SAFETY: a versão W preenche a variante UnicodeChar da união.
             .map(|c| Cell { unit: unsafe { c.Char.UnicodeChar }, attr: c.Attributes })
             .collect();
-        Some(runs_from_cells(&cells))
+        runs_from_cells(&cells)
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    const HELPER_VAR: &str = "CCU_TEST_SCREEN_HELPER";
+
+    /// O auxiliar das telas é o próprio executável dos testes: o app compilado não é aberto.
+    #[cfg(windows)]
+    pub(crate) fn test_helper() -> std::io::Result<crate::screen_reader::HelperProcess> {
+        let mut cmd = std::process::Command::new(std::env::current_exe()?);
+        cmd.args(["console::tests::serve_as_screen_helper", "--exact", "--ignored", "--nocapture"]);
+        cmd.env(HELPER_VAR, "1");
+        crate::screen_reader::HelperProcess::spawn(cmd)
+    }
+
+    #[test]
+    #[ignore = "só serve de auxiliar para outros testes"]
+    fn serve_as_screen_helper() {
+        if std::env::var_os(HELPER_VAR).is_some() {
+            std::process::exit(run_helper());
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_big_screen_is_read_whole_and_in_order() {
+        use crate::screen_reader::ScreenReader;
+        use std::os::windows::process::CommandExt;
+        use std::time::{Duration, Instant};
+        // 200 × 60 são 12000 células: mais de um pedido ao console
+        let script = "mode con cols=200 lines=60 >nul & (for /L %i in (1,1,55) do @echo linha-%i) >CON";
+        let mut console = std::process::Command::new(crate::system_dir::cmd_path())
+            .raw_arg(format!("/D /Q /K \"{script}\""))
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .creation_flags(0x0800_0000)
+            .spawn()
+            .unwrap();
+        let (mut reader, start) = (ScreenReader::default(), Instant::now());
+        let screen = loop {
+            let round = reader.read(&[console.id()], Instant::now(), test_helper);
+            let screen = round.snapshots.into_iter().find_map(|s| s.screen);
+            let done = screen.as_ref().is_some_and(|s| s.lines.iter().flatten().any(|run| run.0.contains("linha-55")));
+            if done || start.elapsed() > Duration::from_secs(20) {
+                break screen;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        let _ = console.kill();
+        let _ = console.wait();
+
+        let screen = screen.expect("a tela do console de teste");
+        assert_eq!(screen.lines.len(), usize::from(screen.rows));
+        let numbers: Vec<usize> = screen
+            .lines
+            .iter()
+            .filter_map(|runs| runs.iter().map(|r| r.0.as_str()).collect::<String>().strip_prefix("linha-")?.parse().ok())
+            .collect();
+        // numa máquina que não comporta a janela pedida, ficam só as últimas
+        let first = *numbers.first().expect("as linhas escritas");
+        assert_eq!(numbers, (first..=55).collect::<Vec<_>>());
+        assert!(numbers.len() >= usize::from(screen.rows).saturating_sub(5).min(55));
+        // num console pequeno a tela cabe num pedido só e a leitura em vários blocos fica sem teste: só o
+        // CI, que não tem monitor, pode passar assim
+        if row_blocks(0, screen.rows as i16, screen.cols as i16).count() < 2 {
+            let size = format!("console de {}x{}: a leitura em vários blocos não foi testada", screen.cols, screen.rows);
+            assert!(std::env::var_os("CI").is_some(), "{size}");
+            // direto no stderr, que o `cargo test` não esconde
+            let _ = std::io::Write::write_all(&mut std::io::stderr(), format!("AVISO: {size}\n").as_bytes());
+        }
+    }
 
     const TRAILING: u16 = 0x0200;
     const LEADING: u16 = 0x0100;
@@ -401,6 +487,17 @@ mod tests {
 
     fn run(text: &str, fg: i8, bg: i8) -> ScreenRun {
         (text.to_string(), fg, bg)
+    }
+
+    #[test]
+    fn the_rows_are_asked_in_as_few_blocks_as_fit_one_request() {
+        let blocks = |top, rows, cols| row_blocks(top, rows, cols).collect::<Vec<_>>();
+        assert_eq!(blocks(100, 31, 120), [(100, 31)], "uma tela comum vai num pedido só");
+        assert_eq!(blocks(5, 60, 200), [(5, 40), (45, 20)]);
+        assert_eq!(blocks(0, 200, 400).iter().map(|b| b.1).sum::<i16>(), 200);
+        assert!(blocks(0, 200, 400).iter().all(|&(_, rows)| i32::from(rows) * 400 <= i32::from(READ_CELLS)));
+        assert!(blocks(0, 0, 80).is_empty());
+        assert_eq!(blocks(0, 3, 0), [(0, 3)], "sem colunas não há o que limitar");
     }
 
     #[test]

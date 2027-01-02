@@ -649,6 +649,7 @@ fn live_codex_states() {
 fn live_trust_question() {
     use std::os::windows::process::CommandExt;
     use std::time::Duration;
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, UpdateKind};
     use terminal_host::protocol::{DIRECT_VAR, SESSION_VAR};
     const MARK: &str = "CCU_LIVE_MARK";
     crate::intercept::install_files_for_test(&crate::intercept::dir().unwrap());

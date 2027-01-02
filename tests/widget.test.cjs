@@ -40,8 +40,9 @@ async function mount(claude = 40, codex = 47) {
     '../lib/normalize': { limitWindows: u => u ?? [], serviceIssue: () => null },
     '../lib/format': { when: () => '', pct: n => `${n}%` },
     '../lib/brand': { claudeMark: () => '', providerMark: p => p },
+    '../lib/redraw': { whenPageReturns() {}, finishAnimations() {} },
   };
-  const context = { exports: {}, require: name => mocks[name], Date, Math,
+  const context = { exports: {}, require: name => mocks[name], Date, Math, document: { hidden: false },
     performance: { now: () => now },
     requestAnimationFrame(fn) { frames.set(++id, fn); return id; },
     cancelAnimationFrame: key => frames.delete(key), clearTimeout: key => timers.delete(key),

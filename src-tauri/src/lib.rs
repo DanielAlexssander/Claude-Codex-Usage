@@ -17,6 +17,7 @@ mod legacy;
 mod local_stats;
 mod menu_extension;
 mod monitor;
+mod packed;
 mod poller;
 mod presentation;
 mod recover_window;
@@ -331,9 +332,10 @@ fn get_lost_terminals(recovery: tauri::State<'_, recovery::Recovery>) -> Vec<rec
 }
 
 #[tauri::command]
-async fn reopen_lost_terminals(app: AppHandle) -> Result<recovery::Reopened, String> {
+async fn reopen_lost_terminals(app: AppHandle, window: tauri::WebviewWindow) -> Result<recovery::Reopened, String> {
     app.state::<AppState>().hold_panel();
-    blocking(move || recovery::reopen_and_report(&app)).await
+    let in_monitor = window.label() == monitor::MONITOR;
+    blocking(move || recovery::reopen_and_report(&app, in_monitor)).await
 }
 
 #[tauri::command]
@@ -463,6 +465,7 @@ pub fn run() {
         .on_page_load(|webview, _| {
             if let Some(w) = webview.app_handle().get_webview_window(webview.label()) {
                 windows::hide_ghost(&w);
+                windows::suspend_if_hidden(&w);
             }
         })
         .setup(|app| {

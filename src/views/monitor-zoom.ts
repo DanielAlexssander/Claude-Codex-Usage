@@ -6,7 +6,8 @@ import { ADOPT, END, goToWindow } from "../lib/terminal-menu";
 import { isReloadKey, LINE_HEIGHT, MIN_FONT } from "../lib/terminals";
 import type { KeyInput, TerminalScreen, TerminalSession } from "../lib/types";
 import { createCard, type Card } from "./monitor-card";
-import { createLive, type Live } from "./monitor-live";
+import type { Live } from "./monitor-live";
+import { createLiveLoader } from "./monitor-live-loader";
 import { createTerminalUsage } from "./terminal-usage";
 
 const MAX_FONT = 30;
@@ -86,6 +87,9 @@ export function createZoom({ root, charRatio, sessions, navigable, canAdopt, onT
   const body = $("#zoom-body");
   const input = $<HTMLTextAreaElement>("#zoom-keys");
   const usage = createTerminalUsage($("#zoom-usage"));
+  const terminals = createLiveLoader();
+  // depois do primeiro quadro na tela; se falhar, a abertura de um terminal tenta de novo e avisa
+  requestAnimationFrame(() => setTimeout(() => void terminals.preload().catch((e) => console.warn("Terminal completo ainda não carregado:", e))));
   let pid: number | null = null;
   let card: Card | null = null;
   /** última tela lida só deste terminal; a da lista pode ser mais velha */
@@ -303,7 +307,7 @@ export function createZoom({ root, charRatio, sessions, navigable, canAdopt, onT
     real?.dispose();
     const session = current();
     real = session?.host
-      ? createLive({ pid: next, provider: session.provider, onError: (message) => pid === next && (error.textContent = message) })
+      ? terminals.create({ pid: next, provider: session.provider, onError: (message) => pid === next && (error.textContent = message) })
       : null;
     card = createCard({ cursor: true, live: real?.el });
     end.reset();

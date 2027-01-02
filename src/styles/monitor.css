@@ -176,6 +176,8 @@ body.view-monitor #app {
   inset: 0;
   padding: 14px;
   overflow: hidden;
+  /* o z-index do pulso "terminou" fica aqui dentro: o terminal ampliado continua por cima */
+  isolation: isolate;
 }
 .mon-area.scroll {
   overflow-y: auto;
@@ -446,7 +448,62 @@ body.view-monitor #app {
 /* terminou e ainda não foi visto: chama, mas abaixo de quem espera uma resposta */
 .tc[data-done] {
   border-color: var(--good);
+  /* o contorno largo fica numa camada por fora do cartão: quem recorta passa a ser o cabeçalho e o rodapé */
+  overflow: visible;
+  box-shadow: 0 0 0 1px var(--good);
+}
+/* o contorno largo com brilho fica por cima do fino e só muda de opacidade: a placa de vídeo faz isso
+   sozinha, e animar o box-shadow repintava o cartão 60 vezes por segundo */
+.tc[data-done]::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: var(--radius-md);
+  pointer-events: none;
+  /* por cima dos vizinhos: o que é pintado depois de uma camada animada perde o ClearType */
+  z-index: 1;
+  box-shadow: 0 0 0 3px var(--good), 0 0 22px 2px color-mix(in srgb, var(--good) 45%, transparent);
+  opacity: 0;
   animation: tc-done 2.4s ease-in-out infinite;
+}
+/* O brilho passa por cima do que vem antes dele. Enquanto houver um na tela, o anel de quem aguarda e o
+   contorno do cartão em foco são redesenhados acima dele, em camadas sem texto (erguer o cartão inteiro
+   tiraria o ClearType dele); o cartão deixa de recortar por fora, e o cabeçalho e o rodapé passam a
+   arredondar os próprios cantos. Fica de fora o "trabalhando" em foco: a barra dele usa as duas camadas */
+:is(.mon-grid, .cv-cards):has(> [data-done]) > .tc:is([data-state="waiting"], :focus-visible:not([data-state="working"])) {
+  overflow: visible;
+}
+:is(.mon-grid, .cv-cards):has(> [data-done]) > .tc[data-state="waiting"]::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: var(--radius-md);
+  box-shadow: 0 0 0 3px var(--mon-amber);
+  z-index: 2;
+  pointer-events: none;
+}
+:is(.mon-grid, .cv-cards):has(> [data-done]) > .tc:focus-visible:not([data-state="working"]) {
+  outline-color: transparent;
+}
+:is(.mon-grid, .cv-cards):has(> [data-done]) > .tc:focus-visible:not([data-state="working"])::before {
+  content: "";
+  position: absolute;
+  /* borda (1px) + outline-offset (3px) + espessura (2px) */
+  inset: -6px;
+  border: 2px solid var(--text-1);
+  border-radius: calc(var(--radius-md) + 5px);
+  z-index: 2;
+  pointer-events: none;
+}
+.tc[data-done] .tc-hd,
+:is(.mon-grid, .cv-cards):has(> [data-done]) > .tc:is([data-state="waiting"], :focus-visible:not([data-state="working"])) > .tc-hd {
+  /* recorta os cantos como o cartão recortava; `border-radius` entortaria a faixa do projeto */
+  clip-path: inset(0 round calc(var(--radius-md) - 1px) calc(var(--radius-md) - 1px) 0 0);
+}
+.tc[data-done] .tc-activity,
+:is(.mon-grid, .cv-cards):has(> [data-done]) > .tc:is([data-state="waiting"], :focus-visible:not([data-state="working"])) > .tc-activity,
+:is(.mon-grid, .cv-cards):has(> [data-done]) > .tc:is([data-state="waiting"], :focus-visible:not([data-state="working"])) > .tc-screen:has(+ [hidden]) {
+  clip-path: inset(0 round 0 0 calc(var(--radius-md) - 1px) calc(var(--radius-md) - 1px));
 }
 .tc[data-done] .tc-hd {
   background: linear-gradient(90deg, color-mix(in srgb, var(--good) 26%, transparent), color-mix(in srgb, var(--good) 8%, transparent));
@@ -473,19 +530,23 @@ body.view-monitor #app {
   font-weight: 600;
 }
 @keyframes tc-done {
-  0%, 100% { box-shadow: 0 0 0 1px var(--good); }
-  50% { box-shadow: 0 0 0 3px var(--good), 0 0 22px 2px color-mix(in srgb, var(--good) 45%, transparent); }
+  0%, 100% { opacity: 0; }
+  50% { opacity: 1; }
 }
 /* sem movimento, o contorno fica parado */
 @media (prefers-reduced-motion: reduce) {
   .tc[data-done] {
-    animation: none;
     box-shadow: 0 0 0 2px var(--good);
+  }
+  .tc[data-done]::after {
+    content: none;
   }
 }
 :root[data-motion="reduced"] .tc[data-done] {
-  animation: none;
   box-shadow: 0 0 0 2px var(--good);
+}
+:root[data-motion="reduced"] .tc[data-done]::after {
+  content: none;
 }
 
 .tc-activity {

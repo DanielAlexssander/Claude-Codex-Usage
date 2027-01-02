@@ -3,6 +3,7 @@ import { invoke, listen, startDragging } from "../lib/ipc";
 import { limitWindows, serviceIssue } from "../lib/normalize";
 import { when, pct } from "../lib/format";
 import { claudeMark, providerMark } from "../lib/brand";
+import { finishAnimations, whenPageReturns } from "../lib/redraw";
 import type { LimitWindow, Settings, Snapshot } from "../lib/types";
 
 // Geometria do anel (viewBox 72×72)
@@ -105,8 +106,9 @@ export function mountWidget(root: HTMLElement) {
     w.classList.toggle("has-alt", !!other);
 
     const displayed = Math.floor(main.utilization);
-    if (current === null || displayed === 0) {
-      // Uma nova fonte ou janela zerada deve substituir o texto anterior imediatamente.
+    if (current === null || displayed === 0 || document.hidden) {
+      // Uma nova fonte ou janela zerada deve substituir o texto anterior imediatamente; oculta, a
+      // página não conta: o número já está pronto quando ela volta.
       cancelAnimationFrame(animation);
       nMain.textContent = String(displayed);
       current = displayed;
@@ -197,6 +199,9 @@ export function mountWidget(root: HTMLElement) {
     e.preventDefault();
     invoke("toggle_panel");
   });
+
+  // anel e ponto que mudaram com a página oculta aparecem prontos, sem transição
+  whenPageReturns((again) => again && finishAnimations(w));
 
   // ---------- dados ----------
   invoke<Settings>("get_settings").then((st) => {

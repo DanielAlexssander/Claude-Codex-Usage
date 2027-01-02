@@ -3,6 +3,7 @@
 use crate::monitor;
 use crate::state::AppState;
 use crate::windows::{self, tray_anchor};
+use std::cell::Cell;
 use std::sync::Mutex;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -141,6 +142,19 @@ pub fn sync_checks(app: &AppHandle) {
     }
 }
 
+thread_local! {
+    /// Último texto aplicado ao ícone com sucesso.
+    static SHOWN_TIP: Cell<Option<String>> = const { Cell::new(None) };
+}
+
+/// Aplica `tip` só se for diferente do que já está lá (refazer o mesmo é uma ida ao Explorer à toa);
+/// se `apply` falhar, a próxima atualização tenta de novo.
+fn apply_if_changed(shown: &mut Option<String>, tip: String, apply: impl FnOnce(&str) -> bool) {
+    if shown.as_deref() != Some(tip.as_str()) {
+        *shown = apply(&tip).then_some(tip);
+    }
+}
+
 /// Atualiza tooltip (Windows) e título na barra de menus (macOS) com os percentuais.
 pub fn update(app: &AppHandle) {
     let Some(tray) = app.tray_by_id(TRAY_ID) else { return };
@@ -165,9 +179,36 @@ pub fn update(app: &AppHandle) {
     if let Some(version) = app.try_state::<crate::updates::Updates>().and_then(|u| u.version()) {
         tip.push_str(&format!("\nVersão {version} disponível"));
     }
-    let _ = tray.set_tooltip(Some(tip));
-    #[cfg(target_os = "macos")]
-    {
-        let _ = tray.set_title(five.map(|f| format!("{:.0}%", f.floor())));
+    // o título (macOS) sai do mesmo percentual que está no texto: muda junto com ele
+    let _ = app.run_on_main_thread(move || {
+        SHOWN_TIP.with(|cell| {
+            let mut shown = cell.take();
+            apply_if_changed(&mut shown, tip, |tip| {
+                #[cfg(target_os = "macos")]
+                {
+                    let _ = tray.set_title(five.map(|f| format!("{:.0}%", f.floor())));
+                }
+                tray.set_tooltip(Some(tip)).is_ok()
+            });
+            cell.set(shown);
+        });
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_same_tooltip_is_applied_only_once_unless_it_failed() {
+        let mut shown = None;
+        let mut applied = Vec::new();
+        for (tip, works) in [("a", true), ("a", true), ("b", false), ("b", true), ("b", true), ("a", true)] {
+            apply_if_changed(&mut shown, tip.into(), |t| {
+                applied.push(t.to_string());
+                works
+            });
+        }
+        assert_eq!(applied, ["a", "b", "b", "a"]);
     }
 }

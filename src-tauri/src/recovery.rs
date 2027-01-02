@@ -15,7 +15,7 @@ mod store;
 use crate::sessions::{self, Provider, TerminalSession};
 use crate::state::AppState;
 use crate::terminal::{Cli, Mode, Reopen, SessionId};
-use crate::{diag_log, recover_window, DEV_BUILD};
+use crate::{diag_log, focus, recover_window, DEV_BUILD};
 pub use actions::{emit_saved, ReopenedSet, SaveResult, SavedSet};
 use codex::{Conversation, Rollouts};
 use reopen::Recent;
@@ -314,9 +314,13 @@ pub fn start(app: AppHandle) {
     });
 }
 
-/// Reabre os perdidos e avisa a interface.
-pub fn reopen_and_report(app: &AppHandle) -> Reopened {
-    let result = app.state::<Recovery>().reopen_all();
+/// Reabre os perdidos, minimizados, e avisa a interface. `in_monitor`: o pedido veio da janela "Agentes",
+/// que continua na frente.
+pub fn reopen_and_report(app: &AppHandle, in_monitor: bool) -> Reopened {
+    let reopen = || app.state::<Recovery>().reopen_all();
+    let opened = |result: &Reopened| result.opened;
+    let result =
+        if in_monitor { focus::stay_on_monitor(app, reopen, opened) } else { focus::keep_minimized(reopen, opened) };
     if result.opened > 0 || !result.failures.is_empty() {
         diag_log(&format!("terminais reabertos: {} ({} falharam)", result.opened, result.failures.len()));
     }

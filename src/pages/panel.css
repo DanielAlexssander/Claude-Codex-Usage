@@ -1,0 +1,6 @@
+/* Folhas do painel.
+   A ordem é a da cascata. */
+@import "../styles/shared.css";
+@import "../styles/panel.css";
+@import "../styles/panel-island.css";
+@import "../styles/accounts.css";

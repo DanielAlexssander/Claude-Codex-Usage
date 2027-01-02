@@ -17,7 +17,9 @@ fn embed_terminal_host() {
     println!("cargo:rerun-if-changed=terminal-host/dist");
     let target = |name: &str| std::env::var(name).unwrap_or_default();
     let supported = target("CARGO_CFG_TARGET_OS") == "windows" && target("CARGO_CFG_TARGET_ARCH") == "x86_64";
-    if supported && dist.join("claude-codex-terminal.exe").is_file() {
+    let program = dist.join("claude-codex-terminal.exe");
+    if supported && program.is_file() {
+        compress(&program);
         println!("cargo:rustc-cfg=terminal_host_embedded");
     }
 }
@@ -36,6 +38,27 @@ fn embed_menu_extension() {
     let target = |name: &str| std::env::var(name).unwrap_or_default();
     let supported = target("CARGO_CFG_TARGET_OS") == "windows" && target("CARGO_CFG_TARGET_ARCH") == "x86_64";
     if supported && FILES.iter().all(|file| dist.join(file).is_file()) {
+        // o pacote e o certificado são pequenos e quase não encolhem: vão como são
+        compress(&dist.join("claude_codex_menu.dll"));
+        compress(&dist.join("menu-host.exe"));
         println!("cargo:rustc-cfg=menu_extension_embedded");
+    }
+}
+
+/// Grava em `OUT_DIR/<nome>.br` o executável comprimido, que o app embute e abre ao instalar
+/// (`src/packed.rs`).
+fn compress(file: &std::path::Path) {
+    let (Some(name), Ok(out)) = (file.file_name(), std::env::var("OUT_DIR")) else {
+        panic!("sem nome ou OUT_DIR para comprimir {}", file.display());
+    };
+    let packed = std::path::Path::new(&out).join(format!("{}.br", name.to_string_lossy()));
+    let params = brotli::enc::BrotliEncoderParams { quality: 9, ..Default::default() };
+    let result = std::fs::read(file).and_then(|bytes| {
+        let mut small = Vec::new();
+        brotli::BrotliCompress(&mut bytes.as_slice(), &mut small, &params)?;
+        std::fs::write(&packed, small)
+    });
+    if let Err(e) = result {
+        panic!("não foi possível comprimir {}: {e}", file.display());
     }
 }

@@ -2,14 +2,18 @@
 # Uso (PowerShell, na pasta do projeto):
 #   powershell -ExecutionPolicy Bypass -File .\build-windows.ps1
 #   powershell -ExecutionPolicy Bypass -File .\build-windows.ps1 -SemInstalador   (só o .exe)
+#   powershell -ExecutionPolicy Bypass -File .\build-windows.ps1 -Rapido          (só para testar)
 #
 # Saída em .\release\
 #   Claude + Codex Usage.exe  -> um único .exe, roda sem instalar
 #   *-setup.exe / *.msi             -> instaladores (opcionais)
+# Com -Rapido a saída é src-tauri\target\rapido\claude-usage.exe e .\release não muda.
 
 param(
   # Gera só o .exe portátil (pula instaladores NSIS/MSI, que baixam ferramentas da internet)
-  [switch]$SemInstalador
+  [switch]$SemInstalador,
+  # Para testar uma mudança: compila bem mais rápido (perfil "rapido", sem LTO); o .exe fica maior
+  [switch]$Rapido
 )
 
 $ErrorActionPreference = "Stop"
@@ -71,9 +75,15 @@ if ($freeGB -lt 3) {
   Write-Host "Pouca memória livre. Feche navegador/Teams durante o build se der erro de memória." -ForegroundColor Yellow
 }
 
-Write-Host "== Instalando dependências (npm) ==" -ForegroundColor Cyan
-npm ci
-if ($LASTEXITCODE -ne 0) { Write-Host "Falha no 'npm ci'. Veja o erro acima." -ForegroundColor Red; exit 1 }
+# -Rapido reaproveita o node_modules enquanto o package-lock.json não mudar
+$installed = "node_modules\.package-lock.json"
+if ($Rapido -and (Test-Path $installed) -and (Get-Item $installed).LastWriteTime -ge (Get-Item "package-lock.json").LastWriteTime) {
+  Write-Host "== Dependências (npm) já instaladas ==" -ForegroundColor Cyan
+} else {
+  Write-Host "== Instalando dependências (npm) ==" -ForegroundColor Cyan
+  npm ci
+  if ($LASTEXITCODE -ne 0) { Write-Host "Falha no 'npm ci'. Veja o erro acima." -ForegroundColor Red; exit 1 }
+}
 
 # extensão do menu do botão direito do Windows 11: vai embutida no .exe (sem o Windows SDK fica de
 # fora). Não instala nada.
@@ -83,6 +93,19 @@ if ($LASTEXITCODE -ne 0) { Write-Host "Falha ao gerar a extensão do menu. Veja 
 # comandos claude e codex interceptados: também vão embutidos no .exe
 & (Join-Path $PSScriptRoot "build-terminal.ps1")
 if ($LASTEXITCODE -ne 0) { Write-Host "Falha ao gerar os comandos. Veja o erro acima." -ForegroundColor Red; exit 1 }
+
+if ($Rapido) {
+  Write-Host "== Compilando (rapido, só para testar) ==" -ForegroundColor Cyan
+  $test = Join-Path $PSScriptRoot "src-tauri\target\rapido\claude-usage.exe"
+  # só a cópia de teste: se ficou aberta, o .exe dela está travado
+  Get-Process claude-usage -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $test } | Stop-Process -Force
+  # pelo npm: o PowerShell engole o "--" de um `npx tauri build -- ...`
+  npm run app:rapido
+  if ($LASTEXITCODE -ne 0) { Write-Host "A compilação falhou. Veja o primeiro erro acima." -ForegroundColor Red; exit 1 }
+  Write-Host "Pronto: $test" -ForegroundColor Green
+  Write-Host "Antes de abrir, feche o app normal (.\parar.ps1): só uma cópia roda por vez." -ForegroundColor Yellow
+  exit 0
+}
 
 Write-Host "== Compilando (release) ==" -ForegroundColor Cyan
 if ($SemInstalador) {

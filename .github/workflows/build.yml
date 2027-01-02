@@ -4,8 +4,76 @@ on:
   workflow_dispatch:
   push:
     tags: ["v*"]
+    # na main, só para gravar o cache do Rust: uma tag não enxerga o que outra tag gravou, só o da main.
+    # Os caminhos são o que muda a chave do cache (em tag o GitHub não os avalia). A versão do app não
+    # entra na chave: quando só ela muda, o cache já existe e os jobs terminam sem compilar.
+    branches: [main]
+    paths:
+      - .github/workflows/build.yml
+      - src-tauri/.cargo/config.toml
+      - src-tauri/Cargo.toml
+      - src-tauri/Cargo.lock
+      - src-tauri/shell-ext/Cargo.toml
+      - src-tauri/shell-ext/Cargo.lock
+      - src-tauri/terminal-host/Cargo.toml
+      - src-tauri/terminal-host/Cargo.lock
+
+env:
+  # push na main: só compila para gravar o cache; nada é testado, enviado nem publicado
+  WARM_CACHE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
 jobs:
+  # os testes correm ao lado do build, e a publicação espera pelos dois
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      # a chave leva o nome do job: o mesmo job que lê na tag é o que grava na main
+      - uses: Swatinem/rust-cache@v2
+        id: cache
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          # na main só pergunta se a chave existe, sem baixar o cache
+          lookup-only: ${{ env.WARM_CACHE }}
+          workspaces: |
+            src-tauri -> target
+            src-tauri/shell-ext -> target
+            src-tauri/terminal-host -> target
+
+      - name: Cache desta chave já gravado
+        if: env.WARM_CACHE == 'true' && steps.cache.outputs.cache-hit == 'true'
+        shell: bash
+        run: echo "CACHE_READY=true" >> "$GITHUB_ENV"
+
+      # a pasta padrão usa o nome curto (RUNNER~1), e os testes comparam caminhos completos
+      - name: Pasta temporária com o nome completo
+        shell: bash
+        run: |
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      # os testes do back-end compilam com os mesmos arquivos embutidos que o app
+      - name: Extensão do menu do Windows 11
+        if: env.CACHE_READY != 'true'
+        shell: powershell
+        run: ./build-extensao.ps1
+
+      - name: Comandos claude e codex interceptados
+        if: env.CACHE_READY != 'true'
+        shell: powershell
+        run: ./build-terminal.ps1
+
+      - name: Testes dos comandos interceptados
+        if: env.CACHE_READY != 'true'
+        run: cargo test ${{ env.WARM_CACHE == 'true' && '--no-run' || '' }} --manifest-path src-tauri/terminal-host/Cargo.toml
+
+      - name: Testes do back-end
+        if: env.CACHE_READY != 'true'
+        run: cargo test ${{ env.WARM_CACHE == 'true' && '--no-run' || '' }} --manifest-path src-tauri/Cargo.toml
+
   build:
     strategy:
       fail-fast: false
@@ -29,11 +97,19 @@ jobs:
           targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
       - uses: Swatinem/rust-cache@v2
+        id: cache
         with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          lookup-only: ${{ env.WARM_CACHE }}
           workspaces: |
             src-tauri -> target
             src-tauri/shell-ext -> target
             src-tauri/terminal-host -> target
+
+      - name: Cache desta chave já gravado
+        if: env.WARM_CACHE == 'true' && steps.cache.outputs.cache-hit == 'true'
+        shell: bash
+        run: echo "CACHE_READY=true" >> "$GITHUB_ENV"
 
       # o app compara a própria versão com a da release: número errado = aviso errado para todos
       - name: A tag é a versão do app
@@ -55,50 +131,49 @@ jobs:
 
       # antes do app: os arquivos gerados aqui vão embutidos no .exe
       - name: Extensão do menu do Windows 11
-        if: matrix.platform == 'windows-latest'
+        if: matrix.platform == 'windows-latest' && env.CACHE_READY != 'true'
         shell: powershell
         run: ./build-extensao.ps1
 
+      # aqui, e não no job de testes: confere a mesma DLL que vai no .exe
       - name: Testes da extensão do menu
-        if: matrix.platform == 'windows-latest'
+        if: matrix.platform == 'windows-latest' && env.CACHE_READY != 'true'
         env:
           # a DLL que vai no app; o lugar da de debug muda com a versão do Cargo
           CCU_MENU_DLL: ${{ github.workspace }}\src-tauri\shell-ext\dist\claude_codex_menu.dll
-        run: cargo test --manifest-path src-tauri/shell-ext/Cargo.toml
+        run: cargo test ${{ env.WARM_CACHE == 'true' && '--no-run' || '' }} --manifest-path src-tauri/shell-ext/Cargo.toml
 
       - name: Comandos claude e codex interceptados
-        if: matrix.platform == 'windows-latest'
+        if: matrix.platform == 'windows-latest' && env.CACHE_READY != 'true'
         shell: powershell
         run: ./build-terminal.ps1
 
-      - name: Testes dos comandos interceptados
-        if: matrix.platform == 'windows-latest'
-        run: cargo test --manifest-path src-tauri/terminal-host/Cargo.toml
-
-      - name: Testes do back-end
-        if: matrix.platform == 'windows-latest'
-        run: cargo test --manifest-path src-tauri/Cargo.toml
-
+      # sem instaladores: a release publica só o .exe (os NSIS/MSI saem só no "Run workflow"). Na main,
+      # o macOS também não precisa do .dmg
       - name: Build Tauri
-        run: npx tauri build ${{ matrix.args }}
+        if: env.CACHE_READY != 'true'
+        run: npx tauri build ${{ matrix.args }} ${{ (env.WARM_CACHE == 'true' || (github.event_name == 'push' && matrix.platform == 'windows-latest')) && '--no-bundle' || '' }}
 
       - name: Executável portátil (Windows)
-        if: matrix.platform == 'windows-latest'
+        if: matrix.platform == 'windows-latest' && env.WARM_CACHE != 'true'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force out | Out-Null
           $exe = Get-ChildItem "src-tauri/target/release/*.exe" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
           Copy-Item $exe.FullName "out/Claude + Codex Usage.exe"
-          Copy-Item "src-tauri/target/release/bundle/nsis/*.exe" out/
-          Copy-Item "src-tauri/target/release/bundle/msi/*.msi" out/
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            Copy-Item "src-tauri/target/release/bundle/nsis/*.exe" out/
+            Copy-Item "src-tauri/target/release/bundle/msi/*.msi" out/
+          }
 
       - name: Pacotes (macOS)
-        if: matrix.platform == 'macos-latest'
+        if: matrix.platform == 'macos-latest' && env.WARM_CACHE != 'true'
         run: |
           mkdir -p out
           cp src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg out/
 
       - uses: actions/upload-artifact@v4
+        if: env.WARM_CACHE != 'true'
         with:
           name: claude-usage-${{ matrix.platform }}
           path: out/*
@@ -107,7 +182,7 @@ jobs:
   # Se a release ainda não existe, cria uma com as notas geradas dos commits; se você
   # já criou a sua (com notas próprias), só anexa os arquivos.
   publish:
-    needs: build
+    needs: [test, build]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:

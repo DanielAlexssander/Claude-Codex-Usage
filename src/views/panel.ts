@@ -5,6 +5,7 @@ import { ago, compact, duration, esc, int, level, levelIcon, levelLabel, money, 
 import { dailyBars, heatmap, stackBar, tokenLegend } from "../lib/charts";
 import { claudeMark, providerMark } from "../lib/brand";
 import { applyPrefs } from "../lib/prefs";
+import { finishAnimations, setHtml, whenPageReturns } from "../lib/redraw";
 import type { LimitWindow, Settings, Snapshot, Totals } from "../lib/types";
 import { mountLostTerminals } from "./lost-terminals";
 import { mountUpdateNotice, updateCardHtml } from "./update-notice";
@@ -343,7 +344,7 @@ export function mountPanel(root: HTMLElement) {
 
   // ------------------------------------------------------------ render
   function renderAccount(s: Snapshot) {
-    root.querySelector(".brand-claude")!.innerHTML = providerMark(settings?.provider ?? "claude");
+    setHtml(root.querySelector(".brand-claude")!, providerMark(settings?.provider ?? "claude"));
     root.querySelector(".brand-title b")!.textContent = isCodex() ? "Codex Usage" : "Claude Usage";
     $("#lnk-web").textContent = isCodex() ? "Codex › Uso" : "claude.ai › Uso";
     const a = accountInfo(s);
@@ -359,7 +360,7 @@ export function mountPanel(root: HTMLElement) {
     const stale = isCodex()
       ? `<span class="chip muted" title="Último registro local ${esc(ago(s.updatedAt))}">${s.stale ? "registro antigo" : "logs locais"}</span>`
       : s.stale && s.updatedAt ? `<span class="chip muted" title="Dados da última execução — atualizando">cache</span>` : "";
-    $("#acct").innerHTML = `
+    setHtml($("#acct"), `
       <div class="avatar">${esc(initials || "C")}</div>
       <div class="acct-who">
         <b title="${esc(name)}">${esc(name)}</b>
@@ -370,7 +371,7 @@ export function mountPanel(root: HTMLElement) {
           ${stale}
           ${isCodex() ? backHtml(s) : ""}
         </div>
-      </div>${isCodex() ? miniUsage(s) + accountSwitch(codexAccounts(rawSnapshot?.codex), codexProfile) : ""}`;
+      </div>${isCodex() ? miniUsage(s) + accountSwitch(codexAccounts(rawSnapshot?.codex), codexProfile) : ""}`);
     root.querySelector(".brand-title span")!.textContent = `Uso do ${isCodex() ? "Codex" : "Claude Code"} · ${p.plan}`;
   }
 
@@ -380,13 +381,13 @@ export function mountPanel(root: HTMLElement) {
     if (isCodex()) {
       b.hidden = !e;
       b.className = "banner";
-      b.innerHTML = e ? `<div><b>Sem dados do Codex</b>${esc(e.message)}</div>` : "";
+      setHtml(b, e ? `<div><b>Sem dados do Codex</b>${esc(e.message)}</div>` : "");
       return;
     }
     if (s.renewing) {
       b.className = "banner";
       b.hidden = false;
-      b.innerHTML = `<span class="bi spin-ic">${I.refresh}</span><div><b>Renovando o login do Claude Code…</b>O Claude Code está sendo aberto em segundo plano, sem janela, para renovar o login. Leva alguns segundos.</div>`;
+      setHtml(b, `<span class="bi spin-ic">${I.refresh}</span><div><b>Renovando o login do Claude Code…</b>O Claude Code está sendo aberto em segundo plano, sem janela, para renovar o login. Leva alguns segundos.</div>`);
       return;
     }
     if (!e) {
@@ -414,7 +415,7 @@ export function mountPanel(root: HTMLElement) {
           : `<button class="btn" data-act="retry">Tentar de novo</button>`;
     b.className = `banner ${crit ? "crit" : ""}`;
     b.hidden = false;
-    b.innerHTML = `<span class="bi">${levelIcon[crit ? "crit" : "high"]}</span><div><b>${titles[e.kind] ?? "Aviso"}</b>${msg}<div class="ba">${actions}</div></div>`;
+    setHtml(b, `<span class="bi">${levelIcon[crit ? "crit" : "high"]}</span><div><b>${titles[e.kind] ?? "Aviso"}</b>${msg}<div class="ba">${actions}</div></div>`);
   }
 
   function renderService(s: Snapshot) {
@@ -444,14 +445,14 @@ export function mountPanel(root: HTMLElement) {
     const more = v.incidents.length > inc.length ? `<button class="svc-more" data-url="${esc(v.url)}">+${v.incidents.length - inc.length} ${v.incidents.length - inc.length === 1 ? "outro incidente" : "outros incidentes"}</button>` : "";
     el.className = `svc s-${issue.severity}`;
     el.hidden = !svcOpen;
-    el.innerHTML = `
+    setHtml(el, `
       <span class="svc-ic">${I.status}</span>
       <div class="svc-main">
         <div class="svc-hd"><b>${issue.title}</b><button class="svc-link" data-url="${esc(v.url)}">status.claude.com ${I.ext}</button></div>
         ${lines}${more}
         ${comps.length ? `<div class="svc-comps">${comps.map((c) => `<span>${esc(c.name)}: ${esc(componentStatus(c.status))}</span>`).join("")}</div>` : ""}
         <div class="svc-foot">Pode não ser o seu computador · verificado ${ago(v.checkedAt)}</div>
-      </div>`;
+      </div>`);
   }
 
   function limitRow(w: LimitWindow, i: number): string {
@@ -529,7 +530,7 @@ export function mountPanel(root: HTMLElement) {
       html += `<div class="tiles">
         <div class="tile" style="--i:${i++}"><span>Tokens hoje</span><b>${compact(L.today.total)}</b><em>${compact(L.today.output)} de saída</em></div>
         <div class="tile" style="--i:${i++}"><span>Requisições hoje</span><b>${int(L.today.messages)}</b><em>${int(L.today.sessions)} sessões</em></div>
-        <div class="tile" style="--i:${i++}"><span>${live ? `<i class="dot-live"></i>` : ""}Sessões ativas</span><b>${int(L.activeSessions)}</b><em>${L.lastActivity ? `última atividade ${ago(L.lastActivity * 1000)}` : "sem atividade"}</em></div>
+        <div class="tile" style="--i:${i++}"><span class="${live ? "live-lbl" : ""}">${live ? `<i class="dot-live"></i>` : ""}Sessões ativas</span><b>${int(L.activeSessions)}</b><em>${L.lastActivity ? `última atividade ${ago(L.lastActivity * 1000)}` : "sem atividade"}</em></div>
         <div class="tile" style="--i:${i++}" title="Quanto custaria pela API — na assinatura o valor é fixo"><span>Custo eq. API · hoje</span><b>${money(L.today.cost)}</b><em>${money(L.week.cost)} em 7 dias</em></div>
       </div>`;
     }
@@ -631,7 +632,7 @@ export function mountPanel(root: HTMLElement) {
     const el = $("#ft-status");
     const dotCls = s.error ? (s.usage ? "warn" : "err") : "";
     if (isCodex()) {
-      el.textContent = `último registro ${ago(s.updatedAt)} · leitura local a cada 30 s`;
+      setHtml(el, esc(`último registro ${ago(s.updatedAt)} · leitura local a cada 30 s`));
       island.setFoot(`Último registro ${ago(s.updatedAt)}`);
       return;
     }
@@ -639,15 +640,29 @@ export function mountPanel(root: HTMLElement) {
     const parts = [`Atualizado ${ago(s.updatedAt)}`];
     if (s.refreshing) parts.push("atualizando…");
     else if (next != null) parts.push(`próxima em ${next < 60_000 ? `${Math.ceil(next / 1000)}s` : duration(next)}`);
-    el.innerHTML = `<span class="ft-dot ${dotCls}"></span>${parts.join(" · ")}`;
+    setHtml(el, `<span class="ft-dot ${dotCls}"></span>${parts.join(" · ")}`);
     island.setFoot(parts.join(" · "));
+  }
+
+  /** no Codex não há custo estimado: os quadros e a coluna "Eq. API" ficam com traço */
+  function withoutCost(pane: HTMLElement) {
+    pane.querySelectorAll<HTMLElement>(".tile").forEach((tile) => {
+      if (tile.textContent?.includes("Custo eq.")) tile.innerHTML = "<span>Custo eq. API</span><b>—</b><em>Não estimado para Codex</em>";
+    });
+    pane.querySelectorAll<HTMLElement>(".tbl tr").forEach((tr) => { if (tr.lastElementChild) tr.lastElementChild.textContent = tr.closest("thead") ? "Eq. API" : "—"; });
   }
 
   function render(s: Snapshot) {
     rawSnapshot = s;
-    s = providerSnapshot(s, settings?.provider ?? "claude");
-    codexProfile = selectedProfile(rawSnapshot);
-    snap = s;
+    snap = providerSnapshot(s, settings?.provider ?? "claude");
+    codexProfile = selectedProfile(s);
+    // oculta, a página não monta HTML: fica o último, desenhado quando voltar a ser vista
+    if (!document.hidden) draw();
+  }
+
+  function draw() {
+    const s = snap;
+    if (!s || !rawSnapshot) return;
     syncTabs();
     const scroll = scroller().scrollTop;
     if (settings) island.update(s, settings);
@@ -661,13 +676,7 @@ export function mountPanel(root: HTMLElement) {
       projects: renderProjects(s),
       accounts: isCodex() ? renderAccounts(codexAccounts(rawSnapshot.codex), codexProfile) : "",
     };
-    root.querySelectorAll<HTMLElement>(".pane").forEach((p) => (p.innerHTML = panes[p.dataset.pane as Tab]));
-    if (isCodex()) {
-      root.querySelectorAll<HTMLElement>(".tile").forEach((tile) => {
-        if (tile.textContent?.includes("Custo eq.")) tile.innerHTML = "<span>Custo eq. API</span><b>—</b><em>Não estimado para Codex</em>";
-      });
-      root.querySelectorAll<HTMLElement>(".tbl tr").forEach((tr) => { if (tr.lastElementChild) tr.lastElementChild.textContent = tr.closest("thead") ? "Eq. API" : "—"; });
-    }
+    root.querySelectorAll<HTMLElement>(".pane").forEach((p) => setHtml(p, panes[p.dataset.pane as Tab], isCodex() ? withoutCost : undefined));
     scroller().scrollTop = scroll;
     spin(s.refreshing);
     renderFooter();
@@ -922,7 +931,7 @@ export function mountPanel(root: HTMLElement) {
     spin(b);
     if (snap) {
       snap.refreshing = b;
-      renderFooter();
+      if (!document.hidden) renderFooter();
     }
   });
   listen<Settings>("settings", (st) => {
@@ -933,7 +942,15 @@ export function mountPanel(root: HTMLElement) {
     $("#btn-pin").classList.toggle("on", st.pinned);
     if ($("#sheet").classList.contains("open")) renderSheet();
   });
+  // volta a ser vista (o WebView2 avisa antes de a janela aparecer): desenha o último já
+  whenPageReturns(() => {
+    if (rawSnapshot) render(rawSnapshot);
+    // o que mudou com ela oculta aparece pronto (a entrada do painel é do panel-shown, que vem
+    // depois); uma entrada já em curso não é cortada
+    if (!panel.classList.contains("animate")) for (const el of [stage, $("#island")]) finishAnimations(el, true);
+  });
   listen("panel-shown", () => {
+    draw();
     playEnter();
     invoke<Snapshot>("get_snapshot").then(render);
   });

@@ -57,7 +57,7 @@ fn opener() -> impl FnMut(&Saved) -> Result<(), String> {
 }
 
 impl Recovery {
-    /// Reabre os perdidos, do mais parado para o mais recente (que fica na frente). Bloqueia.
+    /// Reabre os perdidos, do mais parado para o mais recente (que abre por último). Bloqueia.
     pub(super) fn reopen_all(&self) -> Reopened {
         let _operation = match self.begin() {
             Ok(operation) => operation,

@@ -1,7 +1,7 @@
 // A pergunta que aparece quando o computador desligou com terminais de IA abertos: reabrir, sim ou não.
 import { esc } from "../lib/format";
 import { invoke, listen } from "../lib/ipc";
-import { mascotHtml } from "../lib/mascot-files";
+import { largeMascotHtml } from "../lib/mascot-files";
 import type { LostTerminal, Reopened } from "../lib/types";
 import { lostListHtml } from "./lost-terminals";
 
@@ -21,7 +21,7 @@ export function mountRecover(root: HTMLElement) {
     const failed = failures.length > 0;
     const provider = lost.length > 0 && lost.every((t) => t.provider === "codex") ? "codex" : "claude";
     root.innerHTML = `<main class="rec">
-      <header>${mascotHtml(provider, busy ? "using-tool" : "asleep") ?? ""}<div>
+      <header>${largeMascotHtml(provider, busy ? "using-tool" : "asleep") ?? ""}<div>
         <h1>${failed ? "Alguns terminais não reabriram" : question()}</h1>
         <p>${failed ? failures.map(esc).join("<br>") : "O computador desligou com eles abertos. Cada um volta na mesma pasta e conversa."}</p>
       </div></header>

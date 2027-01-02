@@ -9,7 +9,7 @@
 // fora do Windows só as funções vazias são usadas
 #![cfg_attr(not(target_os = "windows"), allow(dead_code))]
 
-use crate::binaries;
+use crate::{binaries, packed};
 use base64::Engine;
 use std::ffi::OsString;
 use std::io::Read;
@@ -107,12 +107,18 @@ impl<'a> Payload<'a> {
 #[cfg(menu_extension_embedded)]
 const PAYLOAD: Option<Payload<'static>> = Some(Payload {
     msix: include_bytes!("../shell-ext/dist/menu.msix"),
-    dll: include_bytes!("../shell-ext/dist/claude_codex_menu.dll"),
-    host: include_bytes!("../shell-ext/dist/menu-host.exe"),
+    dll: include_bytes!(concat!(env!("OUT_DIR"), "/claude_codex_menu.dll.br")),
+    host: include_bytes!(concat!(env!("OUT_DIR"), "/menu-host.exe.br")),
     cer: include_bytes!("../shell-ext/dist/menu.cer"),
 });
 #[cfg(not(menu_extension_embedded))]
 const PAYLOAD: Option<Payload<'static>> = None;
+
+/// Os arquivos com a DLL e o executável, que vão comprimidos no app, abertos em `store`.
+fn unpack<'a>(files: Payload<'a>, store: &'a mut [Vec<u8>; 2]) -> std::io::Result<Payload<'a>> {
+    *store = [packed::unpack(files.dll)?, packed::unpack(files.host)?];
+    Ok(Payload { dll: &store[0], host: &store[1], ..files })
+}
 
 /// O que a instalação usa da máquina: o PowerShell e o estado real. Os testes usam uma de mentira.
 trait Host {
@@ -538,6 +544,9 @@ pub fn install() -> Result<(), String> {
     let files = PAYLOAD
         .filter(|_| available())
         .ok_or("A extensão do menu do Windows 11 não está disponível neste computador.")?;
+    let mut store = Default::default();
+    let files = unpack(files, &mut store)
+        .map_err(|e| report(failure("Não foi possível abrir os arquivos da extensão", e)))?;
     install_at(&install_dir()?, &current_exe()?, files, is_installed(), &Machine).map_err(report)
 }
 
@@ -564,8 +573,12 @@ pub fn has_leftovers() -> bool {
 /// No início do app: atualiza o caminho do .exe, ou termina uma remoção que ficou pela metade.
 pub fn refresh_on_start() -> Result<(), String> {
     let _guard = LOCK.lock().unwrap();
-    refresh_at(&install_dir()?, is_installed(), &current_exe()?, PAYLOAD)
-        .map_err(|e| format!("Não foi possível atualizar o caminho do app na extensão: {e}"))
+    let failed = |e: std::io::Error| format!("Não foi possível atualizar o caminho do app na extensão: {e}");
+    let installed = is_installed();
+    let mut store = Default::default();
+    // só com o pacote instalado os arquivos são usados
+    let files = PAYLOAD.filter(|_| installed).map(|p| unpack(p, &mut store)).transpose().map_err(failed)?;
+    refresh_at(&install_dir()?, installed, &current_exe()?, files).map_err(failed)
 }
 
 #[cfg(test)]

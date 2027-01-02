@@ -1,8 +1,8 @@
-use crate::{local_stats::Scanner, state::{Snapshot, ErrInfo}};
+use crate::{local_stats::{chunks, Scanner}, state::{Snapshot, ErrInfo}};
 use chrono::{DateTime, Utc};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use serde_json::{json, Value};
-use std::{collections::HashMap, io::{Read, Seek, SeekFrom}, path::PathBuf};
+use std::{collections::HashMap, path::{Path, PathBuf}};
 
 #[derive(Default)]
 struct FileState {
@@ -102,6 +102,61 @@ impl ProfileScanner {
         snapshot
     }
 
+    /// Incorpora as linhas anexadas a um arquivo desde a última vez.
+    fn read_new(&mut self, path: &Path, state: &mut FileState) {
+        let start = state.offset;
+        let (read, result) = chunks::read_lines(path, start, chunks::MAX_PER_SCAN, |block| {
+            chunks::text_lines(block, |line| self.account(path, state, line));
+        });
+        if let Err(e) = result {
+            log::warn!("falha lendo {}: {e}", path.display());
+        }
+        state.offset = start + read;
+    }
+
+    // Only parse metadata and accounting events; never retain conversation content.
+    fn account(&mut self, path: &Path, state: &mut FileState, text: &str) {
+        if !["\"session_meta\"", "\"turn_context\"", "\"token_count\""].iter().any(|s| text.contains(s)) { return; }
+        let Ok(v) = serde_json::from_str::<Value>(text) else { return };
+        let p = &v["payload"];
+        match v["type"].as_str() {
+            Some("session_meta" | "turn_context") => {
+                if let Some(cwd) = p["cwd"].as_str() { state.cwd = cwd.into(); }
+                if let Some(model) = p["model"].as_str() { state.model = model.into(); }
+            }
+            Some("event_msg") if p["type"] == "token_count" => {
+                self.account_limits(&v);
+                self.account_tokens(path, state, &v);
+            }
+            _ => {}
+        }
+    }
+
+    fn account_limits(&mut self, v: &Value) {
+        let ts = v["timestamp"].as_str().and_then(|t| DateTime::parse_from_rfc3339(t).ok()).map(|t| t.timestamp_millis());
+        let rates = &v["payload"]["rate_limits"];
+        if !rates.is_object() || rates["limit_id"].as_str().is_some_and(|id| id != "codex") || ts.is_none() || ts < self.updated { return; }
+        let windows = usage_windows(rates);
+        if windows.as_object().is_none_or(|w| w.is_empty()) { return; }
+        self.limits = Some(windows);
+        self.updated = ts;
+        self.plan = rates["plan_type"].as_str().map(str::to_owned);
+    }
+
+    fn account_tokens(&mut self, path: &Path, state: &mut FileState, v: &Value) {
+        let total = &v["payload"]["info"]["total_token_usage"];
+        if !total.is_object() { return; }
+        let next = [total["input_tokens"].as_u64().unwrap_or(0), total["output_tokens"].as_u64().unwrap_or(0), total["cached_input_tokens"].as_u64().unwrap_or(0)];
+        if next == state.totals { return; }
+        let delta = [next[0].saturating_sub(state.totals[0]), next[1].saturating_sub(state.totals[1]), next[2].saturating_sub(state.totals[2])];
+        state.totals = next;
+        let line = json!({"type":"assistant", "timestamp":v["timestamp"], "cwd":state.cwd,
+            "sessionId":path.to_string_lossy(), "message":{"id":format!("{}:{}:{}", next[0], next[1], next[2]),
+            "model":if state.model.is_empty() { "Codex" } else { &state.model }, "usage":{
+                "input_tokens":delta[0].saturating_sub(delta[2]), "output_tokens":delta[1], "cache_read_input_tokens":delta[2]}}});
+        self.stats.ingest(path, format!("{line}\n").as_bytes(), None);
+    }
+
     fn scan_root(&mut self, root: PathBuf) -> Snapshot {
         for entry in walkdir::WalkDir::new(&root).follow_links(false).into_iter().filter_map(Result::ok) {
             let path = entry.path();
@@ -111,47 +166,9 @@ impl ProfileScanner {
             if state.offset == 0 && meta.modified().ok().and_then(|m| m.elapsed().ok()).is_some_and(|d| d.as_secs() > 35 * 86400) { continue; }
             if meta.len() < state.offset { *state = FileState::default(); }
             if meta.len() == state.offset { continue; }
-            let Ok(mut file) = std::fs::File::open(path) else { continue };
-            if file.seek(SeekFrom::Start(state.offset)).is_err() { continue; }
-            let mut buf = Vec::new();
-            if file.take(64 * 1024 * 1024).read_to_end(&mut buf).is_err() { continue; }
-            let Some(end) = buf.iter().rposition(|b| *b == b'\n').map(|i| i + 1) else { continue };
-            for raw in buf[..end].split(|b| *b == b'\n') {
-                // Only parse metadata and accounting events; never retain conversation content.
-                let Ok(text) = std::str::from_utf8(raw) else { continue };
-                if !["\"session_meta\"", "\"turn_context\"", "\"token_count\""].iter().any(|s| text.contains(s)) { continue; }
-                let Ok(v) = serde_json::from_str::<Value>(text) else { continue };
-                let p = &v["payload"];
-                match v["type"].as_str() {
-                    Some("session_meta" | "turn_context") => {
-                        if let Some(cwd) = p["cwd"].as_str() { state.cwd = cwd.into(); }
-                        if let Some(model) = p["model"].as_str() { state.model = model.into(); }
-                    }
-                    Some("event_msg") if p["type"] == "token_count" => {
-                        let ts = v["timestamp"].as_str().and_then(|t| DateTime::parse_from_rfc3339(t).ok()).map(|t| t.timestamp_millis());
-                        let rates = &p["rate_limits"];
-                        if rates.is_object() && rates["limit_id"].as_str().is_none_or(|id| id == "codex")
-                            && ts.is_some() && ts >= self.updated && !usage_windows(rates).as_object().unwrap().is_empty() {
-                            self.limits = Some(usage_windows(rates));
-                            self.updated = ts;
-                            self.plan = rates["plan_type"].as_str().map(str::to_owned);
-                        }
-                        let total = &p["info"]["total_token_usage"];
-                        if !total.is_object() { continue; }
-                        let next = [total["input_tokens"].as_u64().unwrap_or(0), total["output_tokens"].as_u64().unwrap_or(0), total["cached_input_tokens"].as_u64().unwrap_or(0)];
-                        if next == state.totals { continue; }
-                        let delta = [next[0].saturating_sub(state.totals[0]), next[1].saturating_sub(state.totals[1]), next[2].saturating_sub(state.totals[2])];
-                        state.totals = next;
-                        let line = json!({"type":"assistant", "timestamp":v["timestamp"], "cwd":state.cwd,
-                            "sessionId":path.to_string_lossy(), "message":{"id":format!("{}:{}:{}", next[0], next[1], next[2]),
-                            "model":if state.model.is_empty() { "Codex" } else { &state.model }, "usage":{
-                                "input_tokens":delta[0].saturating_sub(delta[2]), "output_tokens":delta[1], "cache_read_input_tokens":delta[2]}}});
-                        self.stats.ingest(path, format!("{line}\n").as_bytes(), None);
-                    }
-                    _ => {}
-                }
-            }
-            state.offset += end as u64;
+            let mut state = std::mem::take(state);
+            self.read_new(path, &mut state);
+            self.files.insert(path.to_owned(), state);
         }
         let mut local = self.stats.compute(None);
         local.roots = vec![root.display().to_string()];
@@ -209,6 +226,28 @@ mod tests {
     }
 
     #[test]
+    fn only_newer_codex_limits_with_a_known_window_replace_the_current_ones() {
+        let mut scanner = ProfileScanner::default();
+        let root = std::env::temp_dir().join(format!("codex-usage-limits-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let event = |at: Option<&str>, id: Option<&str>, percent: u64, minutes: u64| json!({"type":"event_msg", "timestamp":at, "payload":{
+            "type":"token_count", "rate_limits":{"limit_id":id, "primary":{"used_percent":percent,"window_minutes":minutes}}}}).to_string();
+        let lines = [
+            event(Some("2026-01-02T00:00:00Z"), None, 10, 300),                 // sem limit_id: vale
+            event(Some("2026-01-01T00:00:00Z"), Some("codex"), 20, 300),        // mais antigo
+            event(Some("2026-01-03T00:00:00Z"), Some("codex_other"), 30, 300),  // outro limite
+            event(Some("2026-01-03T00:00:00Z"), Some("codex"), 40, 60),         // janela desconhecida
+            event(None, Some("codex"), 50, 300),                                // sem horário
+            event(Some("2026-01-02T00:00:00Z"), Some("codex"), 60, 300),        // mesmo horário: vale
+        ];
+        std::fs::write(root.join("rollout.jsonl"), lines.join("\n") + "\n").unwrap();
+        scanner.scan_root(root.clone());
+        assert_eq!(scanner.limits.unwrap()["five_hour"]["utilization"], 60.0);
+        assert_eq!(scanner.updated, DateTime::parse_from_rfc3339("2026-01-02T00:00:00Z").ok().map(|t| t.timestamp_millis()));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn limits_follow_duration_and_ignore_unknown_windows() {
         let result = usage_windows(&json!({"primary":{"used_percent":23.0,"window_minutes":10080,"resets_at":1794948767i64}, "secondary":{"used_percent":47.0,"window_minutes":300}}));
         assert_eq!(result["five_hour"]["utilization"], 47.0);
@@ -263,6 +302,34 @@ mod tests {
         assert_eq!(local.models[0].model, "codex-test");
         assert_eq!(scanner.scan_root(root).local.unwrap().today.total, 215);
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn huge_broken_and_rewritten_rollouts_add_up_the_same() {
+        let root = std::env::temp_dir().join(format!("codex-usage-pieces-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("rollout.jsonl");
+        let timestamp = Utc::now().to_rfc3339();
+        let event = |input: u64, pad: &str| json!({"type":"event_msg", "timestamp":timestamp, "payload":{
+            "type":"token_count", "pad":pad, "info":{"total_token_usage":{"input_tokens":input}}}}).to_string().into_bytes();
+        let mut invalid = event(30, "x");
+        invalid.insert(invalid.len() / 2, 0xff);
+        let mut crlf = event(20, "");
+        crlf.push(b'\r');
+        let big = "á".repeat(1_500_000); // maior que um pedaço, cortado no meio de um acento
+        let mut data = [event(10, ""), crlf, invalid, b"\"token_count\" quebrado".to_vec(), event(50, &big)].join(&b'\n');
+        data.push(b'\n');
+        std::fs::write(&path, &data).unwrap();
+        let mut scanner = ProfileScanner::default();
+        let mut total = || scanner.scan_root(root.clone()).local.unwrap().today.total;
+        assert_eq!(total(), 50);
+        // truncado: começa de novo; os registros já vistos continuam contados uma vez
+        std::fs::write(&path, [event(10, ""), b"\n".to_vec()].concat()).unwrap();
+        assert_eq!(total(), 50);
+        // substituído por um maior: lê a partir de onde estava
+        std::fs::write(&path, [&data[..], &event(90, ""), b"\n"].concat()).unwrap();
+        assert_eq!(total(), 90);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
 }

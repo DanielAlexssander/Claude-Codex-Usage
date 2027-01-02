@@ -5,7 +5,6 @@ import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal, type ITheme } from "@xterm/xterm";
-import "@xterm/xterm/css/xterm.css";
 import { attachTerminal, invoke } from "../lib/ipc";
 import { decodeEvent, type TerminalEvent } from "../lib/terminal-events";
 import { createTypist, liveKey } from "../lib/terminal-keys";
@@ -33,10 +32,12 @@ export interface Live {
   dispose(): void;
 }
 
-interface Options {
+export interface LiveOptions {
   pid: number;
   provider: "claude" | "codex";
   onError: (message: string) => void;
+  /** o que se digitou antes de o terminal abrir; lido uma vez, na abertura (ver monitor-live-loader) */
+  typed?: () => string;
 }
 
 const savedFont = () => {
@@ -44,7 +45,7 @@ const savedFont = () => {
   return size >= FONT.min && size <= FONT.max ? size : FONT.default;
 };
 
-export function createLive({ pid, provider, onError }: Options): Live {
+export function createLive({ pid, provider, onError, typed }: LiveOptions): Live {
   const el = document.createElement("div");
   el.className = "live";
   el.innerHTML = `<div class="live-term"></div>
@@ -112,10 +113,13 @@ export function createLive({ pid, provider, onError }: Options): Live {
     (keys) => invoke("write_terminal", { id, data: keys.map((k) => ("text" in k ? k.text : "")).join("") }),
     fail("Falha ao digitar no terminal"),
   );
+  /** digitado antes de a conexão chegar: sai de uma vez quando ela chega */
+  let pending = "";
   function write(text: string) {
     // a tecla que traz o terminal de volta não vai para a IA, como na janela original
     if (parked) return activate();
     if (id !== null) type({ text });
+    else pending += text;
   }
   term.onData(write);
   term.onResize(() => {
@@ -190,6 +194,7 @@ export function createLive({ pid, provider, onError }: Options): Live {
     useGpu();
     opened = true;
     fit();
+    pending += typed?.() ?? "";
     term.focus();
     const attached = await attachTerminal(pid, term.cols, term.rows, (frame) => {
       const event = disposed ? null : decodeEvent(frame);
@@ -199,6 +204,8 @@ export function createLive({ pid, provider, onError }: Options): Live {
     id = attached;
     // a janela pode ter mudado de tamanho durante a conexão
     sendSize(false);
+    // em uso na outra janela, o guardado não vai para a IA nem traz o terminal de volta
+    if (pending && !parked) type({ text: pending });
   }
 
   function detach(connection: number) {

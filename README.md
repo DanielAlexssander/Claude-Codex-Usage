@@ -87,7 +87,7 @@ Mostra, lado a lado, todos os **Claude Code** e **Codex** abertos em terminais: 
 - **Tela cheia:** botão **Tela cheia** ou **F11**. Com um terminal ampliado, só ele fica na tela.
 - **Filtros:** Todos, Trabalhando, Aguardando você e Parados.
 - **Salvar e Salvos:** **Salvar** guarda **todos** os terminais abertos, sem limite de quantidade, com nome ou só com a data (o que ainda não tem conversa volta como um terminal novo na mesma pasta; só fica de fora uma conta do Codex que o app não abre, e ele avisa); **Salvar e fechar todos** guarda e fecha, perguntando antes se alguma IA ainda trabalha ou espera você. Se não dá para saber qual é a conversa de um terminal, ele é salvo mas continua aberto. Em **Salvos**, abra o conjunto inteiro ou um terminal só, quantas vezes quiser, renomeie ou apague. O Claude apaga conversas antigas (depois de 30 dias, por padrão: `cleanupPeriodDays`), e então abrir o salvo avisa que a conversa não existe mais.
-- **Foco nesta janela:** ao abrir um terminal pelo botão direito, pelos **Salvos** ou pela aba **Projetos** do painel, a janela do terminal é minimizada assim que abre e esta continua na frente. Para vê-la, use **Ir para o terminal** ou a barra de tarefas. O menu **Abrir com IA** do Explorer não muda: o terminal abre na frente.
+- **Foco nesta janela:** ao abrir um terminal pelo botão direito, pelos **Salvos**, pelo **Reabrir todos** ou pela aba **Projetos** do painel, a janela do terminal é minimizada assim que abre e esta continua na frente. Para vê-la, use **Ir para o terminal** ou a barra de tarefas. O menu **Abrir com IA** do Explorer não muda: o terminal abre na frente.
 - **Ir para o terminal:** traz a janela do terminal para a frente.
 - **Abas:** cada aba do Windows Terminal aparece como um cartão, mas **Ir para o terminal** não troca de aba. Se o terminal estiver em outra aba, troque na janela.
 
@@ -106,7 +106,7 @@ Para isso o app grava os comandos em `%LOCALAPPDATA%\com.claudeusage.widget\bin`
 
 ## Terminais depois de uma queda de luz
 
-Enquanto o app está aberto, ele anota a cada minuto quais terminais do Claude Code e do Codex estão abertos. Quando o computador desliga e o app volta a abrir, ele **pergunta se você quer reabri-los**. Com **Sim**, todos voltam na mesma pasta, conta e conversa (`claude --resume`, `codex resume`), com o de atividade mais recente por último, na frente. O modo Chrome e o code mode são mantidos; outras opções de linha de comando, não.
+Enquanto o app está aberto, ele anota a cada minuto quais terminais do Claude Code e do Codex estão abertos. Quando o computador desliga e o app volta a abrir, ele **pergunta se você quer reabri-los**. Com **Sim**, todos voltam na mesma pasta, conta e conversa (`claude --resume`, `codex resume`), com o de atividade mais recente por último. As janelas são minimizadas assim que abrem e ficam na barra de tarefas. O modo Chrome e o code mode são mantidos; outras opções de linha de comando, não.
 
 - O conjunto também fica em **Salvos**, na janela de agentes, mesmo respondendo **Não** (são mantidos os 10 automáticos mais recentes; os que você renomear não contam nem saem).
 - Para a pergunta aparecer sozinha, deixe ligados **Reabrir terminais após queda de luz** e **Iniciar com o Windows**, nas configurações. **Não** descarta a lista.
@@ -178,8 +178,10 @@ powershell -ExecutionPolicy Bypass -File .\build-windows.ps1
 
 O script instala o que faltar via `winget` (Node.js, Rust e VS Build Tools C++) e compila. A saída fica em `release\`:
 
-- `Claude + Codex Usage.exe`: executável único (~13 MB), roda sem instalar.
+- `Claude + Codex Usage.exe`: executável único (~11 MB), roda sem instalar.
 - `Claude + Codex Usage_<versão>_x64-setup.exe` / `.msi`: instaladores, opcionais.
+
+Para testar uma mudança, `.\build-windows.ps1 -Rapido` (ou `npm run app:rapido`) usa o perfil `rapido`: sem LTO, recompila em bem menos tempo e gera `src-tauri\target\rapido\claude-usage.exe`, maior que o publicado, sem tocar em `release\`. Feche o app normal antes de abrir essa cópia (só uma roda por vez). Ela se registra como o app de verdade (iniciar com o sistema, menu de contexto): depois do teste, abra o normal uma vez.
 
 A extensão do menu do Windows 11 é gerada antes por `build-extensao.ps1` (o `build-windows.ps1` já o chama) e vai dentro do `.exe`. Ela precisa do Windows SDK (`makeappx.exe` e `signtool.exe`, instalados junto com o Build Tools); sem ele o app é gerado sem a extensão e usa o menu de registro. Os comandos `claude` e `codex` interceptados são gerados por `build-terminal.ps1`, também embutidos no `.exe`. Se for compilar com `npx tauri build`, rode os dois scripts antes.
 
@@ -191,7 +193,7 @@ A extensão do menu do Windows 11 é gerada antes por `build-extensao.ps1` (o `b
 
 ### Pelo GitHub Actions
 
-O workflow `.github/workflows/build.yml` gera os pacotes de Windows e macOS. Para só gerar, use **Actions → Build (Windows + macOS) → Run workflow**. Uma tag `v*` também **publica a release**, e é ela que faz o app avisar quem já o usa.
+O workflow `.github/workflows/build.yml` gera os pacotes de Windows e macOS. Para só gerar, use **Actions → Build (Windows + macOS) → Run workflow**. Uma tag `v*` também **publica a release**, e é ela que faz o app avisar quem já o usa; os instaladores NSIS/MSI só saem no "Run workflow". Um push na `main` que mexa nas dependências, na versão ou no próprio workflow só grava o cache do Rust, para as tags seguintes compilarem mais rápido: não publica nada.
 
 Antes de criar a tag, ponha a mesma versão em `src-tauri/Cargo.toml` e no `package.json`. O workflow para se a tag for diferente.
 
@@ -264,7 +266,7 @@ src/ (TypeScript + CSS, sem framework; xterm.js no terminal ampliado)
   lib/normalize.ts interpreta o payload de uso de forma tolerante (campos novos aparecem sozinhos)
 ```
 
-**Por que Tauri 2:** usa o WebView do sistema em vez de embutir um Chromium. O binário fica em ~13 MB e usa ~30–50 MB de RAM, contra 150 MB+ do Electron. A lógica fica em Rust nativo.
+**Por que Tauri 2:** usa o WebView do sistema em vez de embutir um Chromium. O binário fica em ~11 MB e usa ~30–50 MB de RAM, contra 150 MB+ do Electron. A lógica fica em Rust nativo.
 
 ### Observações
 

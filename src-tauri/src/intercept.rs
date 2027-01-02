@@ -7,7 +7,7 @@
 // fora do Windows só as funções vazias são usadas
 #![cfg_attr(not(target_os = "windows"), allow(dead_code))]
 
-use crate::{binaries, diag_log};
+use crate::{binaries, diag_log, packed};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,7 +21,7 @@ const APP_ID: &str = "com.claudeusage.widget";
 const BACKUP_FILE: &str = "path-anterior.txt";
 
 #[cfg(terminal_host_embedded)]
-const PAYLOAD: Option<&[u8]> = Some(include_bytes!("../terminal-host/dist/claude-codex-terminal.exe"));
+const PAYLOAD: Option<&[u8]> = Some(include_bytes!(concat!(env!("OUT_DIR"), "/claude-codex-terminal.exe.br")));
 #[cfg(not(terminal_host_embedded))]
 const PAYLOAD: Option<&[u8]> = None;
 
@@ -64,7 +64,7 @@ pub fn apply(enabled: bool) {
     let _guard = LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let Some(dir) = dir().filter(|_| cfg!(windows)) else { return };
     let result = match PAYLOAD {
-        Some(program) if enabled => install(&dir, program),
+        Some(payload) if enabled => packed::unpack(payload).and_then(|program| install(&dir, &program)),
         // esta versão veio sem os comandos: os de uma anterior continuam valendo
         None if enabled => return,
         _ => uninstall(&dir),
@@ -87,8 +87,8 @@ fn install(dir: &Path, program: &[u8]) -> std::io::Result<()> {
 #[cfg(test)]
 pub fn install_files_for_test(dir: &Path) {
     let path = std::env::var_os("PATH").unwrap_or_default();
-    let program = PAYLOAD.expect("rode build-terminal.ps1");
-    write_commands(dir, program, |name| real_program(name, &path, dir).is_some()).unwrap();
+    let program = packed::unpack(PAYLOAD.expect("rode build-terminal.ps1")).unwrap();
+    write_commands(dir, &program, |name| real_program(name, &path, dir).is_some()).unwrap();
 }
 
 fn uninstall(dir: &Path) -> std::io::Result<()> {
@@ -274,6 +274,15 @@ mod tests {
         let dir = Path::new(DIR);
         let messy = format!(r"C:\x;{}\;C:\y;{DIR}", DIR.to_uppercase());
         assert_eq!(with_dir_first(&messy, dir).unwrap(), format!(r"{DIR};C:\x;C:\y"));
+    }
+
+    #[cfg(terminal_host_embedded)]
+    #[test]
+    fn the_embedded_commands_unpack_to_the_built_executable() {
+        let built = include_bytes!("../terminal-host/dist/claude-codex-terminal.exe");
+        let embedded = PAYLOAD.unwrap();
+        assert_eq!(packed::unpack(embedded).unwrap(), built);
+        assert!(embedded.len() < built.len() / 2, "vai comprimido");
     }
 
     #[test]

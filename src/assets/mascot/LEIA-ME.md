@@ -12,3 +12,8 @@ acaba, desenhada para este app.
 O repositório de origem **não concede licença** de código aberto nem de uso comercial, e o personagem
 pertence à Anthropic. Antes de distribuir o app com estes arquivos, confirme se pode usá-los.
 Sem um deles, o app mostra o logo do Claude no lugar.
+
+Os cartões não tocam estes arquivos direto: as dezenas de animações de cada um ocupariam a página o tempo todo.
+Eles usam as tiras de `tiras/` (um quadro ao lado do outro) e os tempos de `src/lib/mascot-frames.ts`, os dois
+gerados a partir daqui (mudou um SVG? rode `node scripts/mascot-strips.cjs`). Só a janela de recuperação, com o
+mascote grande, mostra o SVG original.

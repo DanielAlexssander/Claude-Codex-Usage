@@ -109,10 +109,8 @@
   stroke-width: 5;
   stroke-linecap: round;
 }
-.cv-link.live { stroke-dasharray: 14 12; animation: cv-flow 0.9s linear infinite; }
-@keyframes cv-flow { to { stroke-dashoffset: -26; } }
-@media (prefers-reduced-motion: reduce) { .cv-link.live { animation: none; } }
-:root[data-motion="reduced"] .cv-link.live { animation: none; }
+/* quem faz o tracejado correr é src/lib/link-flow.ts */
+.cv-link.live { stroke-dasharray: 14 12; }
 .cv-label {
   position: absolute;
   padding: 5px 14px;

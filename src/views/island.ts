@@ -7,6 +7,7 @@ import { invoke, isTauri, listen } from "../lib/ipc";
 import { limitWindows, planLabel, serviceIssue } from "../lib/normalize";
 import { ago, duration, esc } from "../lib/format";
 import { providerMark } from "../lib/brand";
+import { finishAnimations, setHtml, whenPageReturns } from "../lib/redraw";
 import type { LimitWindow, Settings, Snapshot } from "../lib/types";
 
 // anel do estado fechado (viewBox 18×18)
@@ -157,7 +158,7 @@ export function mountIsland(root: HTMLElement, initial: Settings) {
     const profile = codex ? selectedProfile(raw) : 0;
     const label = codex ? "Codex" + (profile || "") : "Claude";
     root.querySelector(".isl-compact .isl-mark")!.setAttribute("data-profile", codex ? String(profile) : "");
-    root.querySelectorAll(".isl-mark").forEach((el) => (el.innerHTML = providerMark(settings.provider)));
+    root.querySelectorAll(".isl-mark").forEach((el) => setHtml(el, providerMark(settings.provider)));
     isl.setAttribute("aria-label", `Uso do ${label}`);
     name.textContent = label;
     sub.textContent = subtitle(s, codex);
@@ -177,7 +178,7 @@ export function mountIsland(root: HTMLElement, initial: Settings) {
       main = other = undefined;
       nMain.textContent = nAlt.textContent = "–";
       showFace("main");
-      rows.innerHTML = `<p class="isl-msg">${esc(s.error?.message ?? "Sem dados de uso ainda. Abra o painel para ver os detalhes.")}</p>`;
+      setHtml(rows, `<p class="isl-msg">${esc(s.error?.message ?? "Sem dados de uso ainda. Abra o painel para ver os detalhes.")}</p>`);
       return;
     }
     const winLabel = (w: LimitWindow | undefined) => (w?.key === "seven_day" ? "semana" : "sessão");
@@ -186,7 +187,7 @@ export function mountIsland(root: HTMLElement, initial: Settings) {
     lMain.textContent = winLabel(main);
     lAlt.textContent = winLabel(other);
     showFace(face); // mantém o que está na tela, com os números novos
-    rows.innerHTML = row(five, "Sessão") + row(week, "Semana");
+    setHtml(rows, row(five, "Sessão") + row(week, "Semana"));
   }
 
   function setOpen(open: boolean) {
@@ -232,6 +233,9 @@ export function mountIsland(root: HTMLElement, initial: Settings) {
     else if (act === "panel") invoke("toggle_panel");
     else if (act === "settings") invoke("open_settings");
   });
+
+  // o que mudou com a página oculta aparece pronto, sem transição
+  whenPageReturns((again) => again && finishAnimations(isl));
 
   // ---------- dados ----------
   setEdge(settings.islandEdge);

@@ -1,0 +1,48 @@
+/* Regras do painel que a janela Agentes e a pergunta de reabertura também usam. */
+
+/* barras de limite */
+.bar {
+  position: relative;
+  height: 8px;
+  margin: 6px 0 5px;
+  border-radius: 99px;
+  background: var(--track);
+  overflow: visible;
+}
+.bar > i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 99px;
+  background: linear-gradient(90deg, var(--accent-2), var(--fill, var(--accent)));
+  transition: width 0.9s var(--ease-out);
+}
+.bar.l-warn { --fill: var(--warning); }
+.bar.l-high { --fill: var(--serious); }
+.bar.l-crit { --fill: var(--critical); }
+.bar > u {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 2px;
+  background: var(--text-2);
+  opacity: 0.55;
+}
+
+/* botões */
+.btn {
+  border: 1px solid var(--border-strong);
+  background: var(--surface-1);
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.2s, transform 0.2s var(--ease-spring);
+}
+.btn:hover { background: var(--surface-2); }
+.btn:active { transform: scale(0.96); }
+.btn.primary { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+.btn.primary:hover { filter: brightness(1.08); }
+.btn.danger { color: var(--critical-ink); }

@@ -4,9 +4,12 @@
 //!  * perfil (conta/organização) a cada 1 h.
 
 use crate::api::{self, ApiError};
+use crate::local_stats::LocalStats;
 use crate::state::{AppState, ErrInfo, HistPoint};
 use crate::{credentials, tray};
 use chrono::Utc;
+use serde_json::{json, Value};
+use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
@@ -50,6 +53,7 @@ pub async fn run(app: AppHandle) {
     // credencial para a qual já tentamos a renovação automática (uma tentativa por expiração)
     let mut renew_tried: Option<Option<i64>> = None;
     let mut last_status: Option<(Instant, bool)> = None;
+    let mut diagnosed: Option<Value> = None;
 
     loop {
         let st = app.state::<AppState>();
@@ -68,7 +72,7 @@ pub async fn run(app: AppHandle) {
         };
 
         set_refreshing(&app, true);
-        refresh_local(&app).await;
+        refresh_local(&app, &mut diagnosed).await;
         let handle = app.clone();
         if let Ok(codex) = tauri::async_runtime::spawn_blocking(move || {
             handle.state::<AppState>().codex_scanner.lock().unwrap().scan()
@@ -138,7 +142,32 @@ pub async fn run(app: AppHandle) {
     }
 }
 
-async fn refresh_local(app: &AppHandle) {
+/// Diagnóstico das fontes lidas (sem conteúdo de conversa: só pastas, contagens e modelos). Só grava
+/// quando algo além da hora mudou; `last` é o que já está no disco.
+fn write_diagnostics(dir: &Path, stats: &LocalStats, last: &mut Option<Value>) {
+    let mut diag = json!({
+        "geradoEm": null,
+        "fontes": stats.sources,
+        "arquivosLidos": stats.files,
+        "registros": stats.records,
+        "modelos7d": stats.models.iter().map(|m| (m.model.clone(), m.messages)).collect::<Vec<_>>(),
+        "projetos7d": stats.projects.iter().map(|p| p.name.clone()).collect::<Vec<_>>(),
+    });
+    let file = dir.join("diagnostico.json");
+    if last.as_ref() == Some(&diag) && file.is_file() {
+        return;
+    }
+    let unchanged = diag.clone();
+    diag["geradoEm"] = Utc::now().to_rfc3339().into();
+    let _ = std::fs::create_dir_all(dir);
+    let written = std::fs::write(&file, serde_json::to_string_pretty(&diag).unwrap_or_default());
+    if let Err(e) = &written {
+        log::warn!("falha gravando o diagnóstico: {e}");
+    }
+    *last = written.is_ok().then_some(unchanged);
+}
+
+async fn refresh_local(app: &AppHandle, diagnosed: &mut Option<Value>) {
     let block_start = {
         let st = app.state::<AppState>();
         let snap = st.snapshot.lock().unwrap();
@@ -158,17 +187,7 @@ async fn refresh_local(app: &AppHandle) {
     .await;
     if let Ok(stats) = stats {
         let st = app.state::<AppState>();
-        // diagnóstico das fontes lidas (sem conteúdo de conversa: só pastas, contagens e modelos)
-        let diag = serde_json::json!({
-            "geradoEm": Utc::now().to_rfc3339(),
-            "fontes": stats.sources,
-            "arquivosLidos": stats.files,
-            "registros": stats.records,
-            "modelos7d": stats.models.iter().map(|m| (m.model.clone(), m.messages)).collect::<Vec<_>>(),
-            "projetos7d": stats.projects.iter().map(|p| p.name.clone()).collect::<Vec<_>>(),
-        });
-        let _ = std::fs::create_dir_all(&st.cache_dir);
-        let _ = std::fs::write(st.cache_dir.join("diagnostico.json"), serde_json::to_string_pretty(&diag).unwrap_or_default());
+        write_diagnostics(&st.cache_dir, &stats, diagnosed);
         let mut snap = st.snapshot.lock().unwrap();
         snap.local = Some(stats);
         snap.local_updated_at = Some(Utc::now().timestamp_millis());
@@ -402,5 +421,46 @@ fn check_thresholds(app: &AppHandle, usage: &serde_json::Value) {
         } else if util < 1.0 && prev > 0 {
             notified.remove(key);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn diagnostics_are_rewritten_only_when_something_besides_the_time_changes() {
+        let dir = std::env::temp_dir().join(format!("claude-usage-diag-{}", std::process::id()));
+        let file = dir.join("diagnostico.json");
+        let mut stats = LocalStats { records: 1, ..Default::default() };
+        let mut last = None;
+        write_diagnostics(&dir, &stats, &mut last);
+        let written: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(written["registros"], 1);
+        assert!(written["geradoEm"].as_str().is_some_and(|t| t.contains('T')));
+        let keys: Vec<&String> = written.as_object().unwrap().keys().collect();
+        assert_eq!(keys.len(), 6);
+
+        std::fs::write(&file, "intacto").unwrap();
+        stats.scan_ms = 9;
+        write_diagnostics(&dir, &stats, &mut last);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "intacto");
+
+        stats.records = 2;
+        write_diagnostics(&dir, &stats, &mut last);
+        assert!(std::fs::read_to_string(&file).unwrap().contains("\"registros\": 2"));
+
+        // apagado por fora: volta no ciclo seguinte
+        std::fs::remove_file(&file).unwrap();
+        write_diagnostics(&dir, &stats, &mut last);
+        assert!(file.is_file());
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        // falha na gravação (a pasta é um arquivo): não dá por gravado
+        std::fs::write(&dir, "x").unwrap();
+        stats.records = 3;
+        write_diagnostics(&dir, &stats, &mut last);
+        assert!(last.is_none());
+        std::fs::remove_file(&dir).unwrap();
     }
 }

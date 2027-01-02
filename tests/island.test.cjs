@@ -29,6 +29,7 @@ function mount(replies = {}) {
     '../lib/normalize': { limitWindows: () => [], planLabel: () => ({ plan: '' }), serviceIssue: () => null },
     '../lib/format': { ago: noop, duration: noop, esc: s => String(s).replace(/</g, '&lt;') },
     '../lib/brand': { providerMark: () => '' },
+    '../lib/redraw': { setHtml: (el, html) => { el.innerHTML = html; }, whenPageReturns: noop, finishAnimations: noop },
   };
   const context = {
     exports: {}, require: name => mocks[name], console: { error: noop },

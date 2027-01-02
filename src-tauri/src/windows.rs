@@ -2,6 +2,8 @@
 
 use crate::state::AppState;
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalRect, WebviewWindow};
+#[cfg(target_os = "windows")]
+use tauri::Webview;
 
 pub const WIDGET: &str = "widget";
 pub const PANEL: &str = "panel";
@@ -156,19 +158,110 @@ pub fn default_widget_position(app: &AppHandle) {
     st.mark_settings_dirty();
 }
 
+/// Um passo para mostrar ou esconder o painel ou o widget. Esconder a janela não avisa o
+/// WebView2: sem o passo da página, ela segue "visível" e as animações dela rodam para ninguém.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    Window(bool),
+    Page(bool),
+}
+
+/// Ao mostrar, a página acorda antes de a janela aparecer (sem piscar); ao esconder, a janela
+/// sai antes de a página parar.
+fn visibility_steps(visible: bool) -> [Step; 2] {
+    if visible {
+        [Step::Page(true), Step::Window(true)]
+    } else {
+        [Step::Window(false), Step::Page(false)]
+    }
+}
+
+/// As duas janelas nascem ocultas: a página que carrega assim precisa parar já.
+fn suspend_on_load(label: &str, window_visible: bool) -> bool {
+    matches!(label, WIDGET | PANEL) && !window_visible
+}
+
+/// Único ponto que mostra ou esconde o painel e o widget. Roda inteiro na thread principal:
+/// um "mostrar" e um "esconder" vindos de threads diferentes não se intercalam (o que poderia
+/// deixar a janela à mostra com a página parada).
+fn set_window_visible(w: &WebviewWindow, visible: bool) {
+    let target = w.clone();
+    let queued = w.run_on_main_thread(move || {
+        for step in visibility_steps(visible) {
+            match step {
+                Step::Window(true) => {
+                    let _ = target.show();
+                }
+                Step::Window(false) => {
+                    let _ = target.hide();
+                }
+                Step::Page(on) => set_page_visible(&target, on),
+            }
+        }
+    });
+    if let Err(e) = queued {
+        crate::diag_log(&format!("janela '{}': {e}", w.label()));
+    }
+}
+
+/// Chamado quando a página carrega (início e fim): se a janela está oculta, a página também fica.
+pub fn suspend_if_hidden(w: &WebviewWindow) {
+    if suspend_on_load(w.label(), w.is_visible().unwrap_or(true)) {
+        set_page_visible(w, false);
+    }
+}
+
+/// Liga ou desliga a página no WebView2 (`document.hidden`, quadros e animações) e, parada,
+/// pede que ele use menos memória. Só no Windows: no macOS `Webview::hide` tem outro efeito.
+#[cfg(target_os = "windows")]
+fn set_page_visible(w: &WebviewWindow, visible: bool) {
+    let page: &Webview = w.as_ref();
+    let shown = if visible { page.show() } else { page.hide() };
+    if let Err(e) = shown.and_then(|()| set_page_memory(page, visible)) {
+        crate::diag_log(&format!("página '{}': {e}", w.label()));
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn set_page_visible(_w: &WebviewWindow, _visible: bool) {}
+
+#[cfg(target_os = "windows")]
+fn set_page_memory(page: &Webview, visible: bool) -> tauri::Result<()> {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW as LOW,
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL as NORMAL,
+    };
+    use windows_core::Interface;
+    let level = if visible { NORMAL } else { LOW };
+    page.with_webview(move |platform| {
+        // SAFETY: controlador da própria página, chamado na thread principal (a do WebView2).
+        let result = unsafe {
+            platform
+                .controller()
+                .CoreWebView2()
+                .and_then(|core| core.cast::<ICoreWebView2_19>())
+                .and_then(|core| core.SetMemoryUsageTargetLevel(level))
+        };
+        // WebView2 antigo não tem a interface: a página já parou, só não encolhe
+        if let Err(e) = result {
+            crate::diag_log(&format!("memória do WebView2: {e}"));
+        }
+    })
+}
+
 pub fn set_widget_visible(app: &AppHandle, visible: bool) {
     if let Some(w) = app.get_webview_window(WIDGET) {
         if visible {
             ensure_size(&w, widget_size(app));
             place_widget(app);
-            let _ = w.show();
+            set_window_visible(&w, true);
             ensure_size(&w, widget_size(app));
             // alguns gerenciadores de janela ignoram a posição antes de a janela existir
             place_widget(app);
             let _ = w.set_always_on_top(true);
             crate::island::sync_mode(app);
         } else {
-            let _ = w.hide();
+            set_window_visible(&w, false);
         }
     }
 }
@@ -266,7 +359,7 @@ fn anchor_is_widget(app: &AppHandle, anchor: Option<Rect>, widget_rect: Option<R
 pub fn show_panel(app: &AppHandle, anchor: Option<Rect>) {
     let Some(panel) = app.get_webview_window(PANEL) else { return };
     position_panel(app, &panel, anchor);
-    let _ = panel.show();
+    set_window_visible(&panel, true);
     // já no monitor certo: confere o tamanho (escala do monitor) e reposiciona com o tamanho final
     ensure_size(&panel, PANEL_SIZE);
     position_panel(app, &panel, anchor);
@@ -280,7 +373,7 @@ pub fn show_panel(app: &AppHandle, anchor: Option<Rect>) {
 pub fn hide_panel(app: &AppHandle) {
     if let Some(panel) = app.get_webview_window(PANEL) {
         if panel.is_visible().unwrap_or(false) {
-            let _ = panel.hide();
+            set_window_visible(&panel, false);
             app.state::<AppState>().note_panel_hidden();
         }
     }
@@ -303,3 +396,36 @@ pub fn tray_anchor(position: PhysicalPosition<f64>, size: tauri::PhysicalSize<u3
     Rect { x: position.x as i32, y: position.y as i32, w: size.width as i32, h: size.height as i32 }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn showing_wakes_the_page_before_the_window_appears() {
+        assert_eq!(visibility_steps(true), [Step::Page(true), Step::Window(true)]);
+    }
+
+    #[test]
+    fn hiding_removes_the_window_before_suspending_the_page() {
+        assert_eq!(visibility_steps(false), [Step::Window(false), Step::Page(false)]);
+    }
+
+    #[test]
+    fn page_loaded_in_a_hidden_panel_or_widget_is_suspended() {
+        assert!(suspend_on_load(PANEL, false));
+        assert!(suspend_on_load(WIDGET, false));
+    }
+
+    #[test]
+    fn page_loaded_in_a_visible_window_keeps_running() {
+        assert!(!suspend_on_load(PANEL, true));
+        assert!(!suspend_on_load(WIDGET, true));
+    }
+
+    #[test]
+    fn other_windows_are_never_suspended() {
+        for label in [crate::monitor::MONITOR, crate::recover_window::RECOVER] {
+            assert!(!suspend_on_load(label, false), "{label}");
+        }
+    }
+}

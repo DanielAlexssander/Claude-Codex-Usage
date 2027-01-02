@@ -3,6 +3,7 @@ import { providerMark } from "../lib/brand";
 import { ago, when } from "../lib/format";
 import { mascotFor } from "../lib/mascot";
 import { mascotHtml } from "../lib/mascot-files";
+import { paintMascots } from "../lib/mascot-player";
 import { cursorHtml, noScreenText, screenHtml, trimScreen } from "../lib/terminals";
 import type { TerminalScreen, TerminalSession, TerminalState } from "../lib/types";
 
@@ -108,9 +109,13 @@ export function createCard({ cursor = false, live }: CardOptions = {}): Card {
 
   function drawHeader(s: TerminalSession, done: boolean) {
     el.dataset.provider = s.provider;
-    // só quando muda: trocar a imagem recomeça a animação
+    // só quando muda: trocar a imagem à toa a carregaria de novo
     const next = logoHtml(s, done);
-    if (next !== logo) $(".tc-logo").innerHTML = logo = next;
+    if (next !== logo) {
+      $(".tc-logo").innerHTML = logo = next;
+      // um cartão novo só entra na página depois desta atualização
+      queueMicrotask(paintMascots);
+    }
     $(".tc-nowin").hidden = !s.host || s.hasWindow;
     setText($(".tc-name b"), s.project);
     const numbered = /^codex\d+$/.test(s.account ?? "");
